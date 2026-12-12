@@ -353,7 +353,11 @@ function render() {
   show("redo-box", canUpload && !!s.current && !s.pending);
   show("download-box", !!s.current);
   if (s.current) loadPreview();
-  if (finished) FLOW.forEach((id) => show(id, false)); // 마무리 화면에서는 새로고침 결과가 화면을 덮지 않게
+  if (finished && !s.current && !s.pending) {
+    // 완료 뒤 영상 처리가 실패해 등록된 메시지가 없어졌으면 마무리 화면을 걷고 다시 올리기 화면을 보여 줍니다.
+    finished = false;
+    show("step-finished", false);
+  } else if (finished) FLOW.forEach((id) => show(id, false)); // 마무리 화면에서는 새로고침 결과가 화면을 덮지 않게
   clearTimeout(pollTimer);
   if (s.pending) pollTimer = window.setTimeout(refresh, 5000);
 }
