@@ -43,6 +43,8 @@ export interface Env {
   NO_UPLOAD_POLICY: string;
   /** 문자·안내에 쓰는 매장 이름 */
   BRAND_NAME?: string;
+  /** 시험 사이트 전용 "시범 주문 만들기"(/demo). "on"일 때만 열립니다. 실제 서비스에서는 켜지 않습니다. */
+  DEMO_ORDERS?: string;
   /** 문자 발송 업체: none(보내지 않음) | cafe24 */
   SMS_PROVIDER?: string;
 

@@ -12,6 +12,7 @@ import { mediaFiles, senderApi, senderPages } from "./routes/sender";
 import { webhooks } from "./routes/webhooks";
 import { recipientApi, recipientPages } from "./routes/recipient";
 import { startPages } from "./routes/start";
+import { demoPages } from "./routes/demo";
 
 const app = new Hono<AppBindings>();
 
@@ -51,6 +52,8 @@ admin.get("/me", (c) => {
 app.route("/api/admin", admin);
 app.route("/admin", adminPages);
 app.route("/start", startPages);
+// 시험 사이트 전용(DEMO_ORDERS=on일 때만 열림)
+app.route("/demo", demoPages);
 app.route("/u", senderPages);
 app.route("/api/u", senderApi);
 app.route("/media", mediaFiles);
