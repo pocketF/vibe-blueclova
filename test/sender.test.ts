@@ -1,0 +1,271 @@
+import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import app from "../src/index";
+import type { Env } from "../src/env";
+import { createOrder } from "../src/db/orders";
+import { verifyPin } from "../src/lib/hash";
+
+const BASE = "https://msg.test";
+let testEnv: Env;
+const ALL_CONSENTS = { collect: true, overseas: true, responsibility: true };
+
+beforeAll(async () => {
+  const kp = (await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const jwk = await crypto.subtle.exportKey("jwk", kp.privateKey);
+  testEnv = { ...env, STREAM_SIGNING_KEY_ID: "key1", STREAM_SIGNING_JWK: btoa(JSON.stringify(jwk)) } as Env;
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+async function req(path: string, init?: RequestInit) {
+  const ctx = createExecutionContext();
+  const res = await app.fetch(new Request(BASE + path, init), testEnv, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+async function newOrder(orderNo: string) {
+  const r = await createOrder(env.DB, { orderNo, recipientName: "김받는", buyerPhone: "01012345678" }, { staff: "s", dataKey: env.DATA_KEY });
+  if (!r.ok) throw new Error(r.error);
+  return r;
+}
+
+async function consent(token: string, extra: Record<string, unknown> = {}) {
+  return req(`/api/u/${token}/details`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ senderName: "이보냄", recipientLabel: "엄마", text: "사랑해요", consents: ALL_CONSENTS, ...extra }),
+  });
+}
+
+/** Stream API 흉내: 업로드 주소 발급, 영상 조회, 삭제 */
+function mockStream(videos: Record<string, { state: string; ready: boolean; duration?: number }>) {
+  const calls: { method: string; url: string; headers: Headers }[] = [];
+  const original = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const r = new Request(input, init);
+    if (!r.url.startsWith("https://api.cloudflare.com/")) return original(input, init);
+    calls.push({ method: r.method, url: r.url, headers: r.headers });
+    if (r.method === "POST" && r.url.includes("direct_user=true")) {
+      const uid = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      videos[uid] ??= { state: "pendingupload", ready: false };
+      return new Response(null, { status: 201, headers: { Location: `https://upload.videodelivery.net/tus/${uid}?tusv2=true`, "stream-media-id": uid } });
+    }
+    const uid = r.url.split("/stream/")[1]!;
+    if (r.method === "DELETE") return new Response(null, { status: 200 });
+    const v = videos[uid];
+    if (!v) return new Response("{}", { status: 404 });
+    return Response.json({ result: { readyToStream: v.ready, status: { state: v.state }, duration: v.duration ?? 12.5, size: 1000 } });
+  });
+  return calls;
+}
+
+describe("sender page", () => {
+  it("unknown token shows a friendly 404", async () => {
+    const res = await req("/u/AAAAAAAAAAAAAAAAAAAAAA");
+    expect(res.status).toBe(404);
+    expect(await res.text()).toContain("링크를 확인해 주세요");
+  });
+
+  it("valid token shows the recipient name and loads the upload script", async () => {
+    const o = await newOrder("S-1");
+    const html = await (await req(`/u/${o.uploadToken}`)).text();
+    expect(html).toContain("김받는님께 보낼 메시지");
+    expect(html).toContain("/assets/upload.js");
+  });
+});
+
+describe("details and consent", () => {
+  it("requires every consent and a sender name", async () => {
+    const o = await newOrder("S-2");
+    const noConsent = await req(`/api/u/${o.uploadToken}/details`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ senderName: "a", consents: { collect: true } }),
+    });
+    expect(noConsent.status).toBe(400);
+    expect((await consent(o.uploadToken, { senderName: "  " })).status).toBe(400);
+    const ok = await consent(o.uploadToken);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ consented: true, senderName: "이보냄", hasPin: false, locked: null });
+  });
+
+  it("stores an optional PIN as a hash, and can turn it off", async () => {
+    const o = await newOrder("S-3");
+    expect((await consent(o.uploadToken, { pin: "12a4" })).status).toBe(400);
+    expect(await (await consent(o.uploadToken, { pin: "4321" })).json()).toMatchObject({ hasPin: true });
+    const row = await env.DB.prepare(`SELECT pin_hash FROM messages WHERE order_id=?`).bind(o.orderId).first<{ pin_hash: string }>();
+    expect(row!.pin_hash).not.toContain("4321");
+    expect(await verifyPin("4321", row!.pin_hash)).toBe(true);
+    expect(await (await consent(o.uploadToken)).json()).toMatchObject({ hasPin: true }); // 안 보내면 그대로
+    expect(await (await consent(o.uploadToken, { pin: "" })).json()).toMatchObject({ hasPin: false });
+  });
+});
+
+describe("video upload via Stream", () => {
+  it("refuses upload before consent", async () => {
+    const o = await newOrder("S-4");
+    const res = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "1000" } });
+    expect(res.status).toBe(409);
+  });
+
+  it("issues a signed-only, length-limited tus URL and becomes playable when Stream is ready", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    const calls = mockStream(videos);
+    const o = await newOrder("S-5");
+    await consent(o.uploadToken);
+
+    expect((await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": String(3 * 1024 ** 3) } })).status).toBe(413);
+
+    const res = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "5000000" } });
+    expect(res.status).toBe(201);
+    expect(res.headers.get("Location")).toMatch(/^https:\/\/upload\.videodelivery\.net\/tus\//);
+    const meta = calls[0]!.headers.get("Upload-Metadata")!;
+    expect(meta).toContain(`maxDurationSeconds ${btoa("300")}`);
+    expect(meta).toContain("requiresignedurls");
+
+    let state = await (await req(`/api/u/${o.uploadToken}`)).json<any>();
+    expect(state).toMatchObject({ current: null, pending: { kind: "video" } });
+
+    const uid = Object.keys(videos)[0]!;
+    videos[uid] = { state: "ready", ready: true };
+    state = await (await req(`/api/u/${o.uploadToken}`)).json<any>();
+    expect(state).toMatchObject({ current: { kind: "video", durationS: 12.5 }, pending: null });
+
+    const preview = await (await req(`/api/u/${o.uploadToken}/preview`)).json<any>();
+    expect(preview.kind).toBe("video");
+    expect(preview.iframe).toMatch(/^https:\/\/customer-testcode\.cloudflarestream\.com\/[\w-]+\.[\w-]+\.[\w-]+\/iframe$/);
+    expect(preview.iframe).not.toContain(uid); // 영상 ID는 서명 토큰 안에만
+    const payload = JSON.parse(atob(preview.iframe.split("/")[3].split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    expect(payload).toMatchObject({ sub: uid, kid: "key1" });
+  });
+
+  it("re-upload replaces the old video and deletes it from Stream", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    const calls = mockStream(videos);
+    const o = await newOrder("S-6");
+    await consent(o.uploadToken);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const first = Object.keys(videos)[0]!;
+    videos[first] = { state: "ready", ready: true };
+    await req(`/api/u/${o.uploadToken}`);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const second = Object.keys(videos).find((k) => k !== first)!;
+    // 새 영상 변환 중에는 이전 영상이 그대로 현재 메시지
+    expect(await (await req(`/api/u/${o.uploadToken}`)).json()).toMatchObject({ current: { kind: "video" }, pending: { kind: "video" } });
+    videos[second] = { state: "ready", ready: true };
+    await req(`/api/u/${o.uploadToken}`);
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith(first))).toBe(true);
+    const rows = await env.DB.prepare(`SELECT m.stream_uid, m.status FROM media m JOIN messages g ON g.id=m.message_id WHERE g.order_id=? ORDER BY m.created_at`).bind(o.orderId).all();
+    expect(rows.results).toEqual([
+      { stream_uid: first, status: "deleted" },
+      { stream_uid: second, status: "ready" },
+    ]);
+  });
+
+  it("Stream error marks the upload failed and lets the sender try again", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    mockStream(videos);
+    const o = await newOrder("S-7");
+    await consent(o.uploadToken);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    videos[Object.keys(videos)[0]!] = { state: "error", ready: false };
+    expect(await (await req(`/api/u/${o.uploadToken}`)).json()).toMatchObject({ current: null, pending: null });
+    const msg = await env.DB.prepare(`SELECT status FROM messages WHERE order_id=?`).bind(o.orderId).first();
+    expect(msg).toEqual({ status: "awaiting_upload" });
+  });
+});
+
+describe("audio upload via R2", () => {
+  it("stores audio, plays only through a short-lived signed URL with range support", async () => {
+    const o = await newOrder("S-8");
+    await consent(o.uploadToken);
+    const bytes = new Uint8Array(4000).map((_, i) => i % 251);
+    const put = await req(`/api/u/${o.uploadToken}/audio`, {
+      method: "PUT",
+      headers: { "Content-Type": "audio/mp4", "Content-Length": String(bytes.length), "X-Duration-Seconds": "42.0" },
+      body: bytes,
+    });
+    expect(put.status).toBe(200);
+    expect(await put.json()).toMatchObject({ current: { kind: "audio", durationS: 42 } });
+
+    const preview = await (await req(`/api/u/${o.uploadToken}/preview`)).json<any>();
+    expect(preview.src).toMatch(/^\/media\/a\/[\w-]+\?exp=\d+&sig=[\w-]+$/);
+    const full = await req(preview.src);
+    expect(full.status).toBe(200);
+    expect(new Uint8Array(await full.arrayBuffer())).toEqual(bytes);
+    const part = await req(preview.src, { headers: { Range: "bytes=100-199" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("Content-Range")).toBe("bytes 100-199/4000");
+    expect((await part.arrayBuffer()).byteLength).toBe(100);
+    expect((await req(preview.src.replace(/sig=.{4}/, "sig=AAAA"))).status).toBe(403);
+    expect((await req(preview.src.replace(/exp=\d+/, "exp=1"))).status).toBe(403);
+  });
+
+  it("rejects non-audio files and too-long recordings", async () => {
+    const o = await newOrder("S-9");
+    await consent(o.uploadToken);
+    const body = new Uint8Array(10);
+    expect((await req(`/api/u/${o.uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "text/html", "Content-Length": "10" }, body })).status).toBe(415);
+    expect(
+      (await req(`/api/u/${o.uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "audio/mp4", "Content-Length": "10", "X-Duration-Seconds": "400" }, body })).status,
+    ).toBe(400);
+  });
+});
+
+describe("locking", () => {
+  it("after the recipient opens it, nothing can be changed", async () => {
+    const o = await newOrder("S-10");
+    await consent(o.uploadToken);
+    await env.DB.prepare(`UPDATE messages SET first_viewed_at=? WHERE order_id=?`).bind(Date.now(), o.orderId).run();
+    expect((await consent(o.uploadToken)).status).toBe(400);
+    expect((await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } })).status).toBe(409);
+    expect(await (await req(`/api/u/${o.uploadToken}`)).json()).toMatchObject({ locked: expect.stringContaining("열어 보셔서") });
+  });
+
+  it("limits the number of uploads per message", async () => {
+    const o = await newOrder("S-11");
+    await consent(o.uploadToken);
+    const body = new Uint8Array(10);
+    for (let i = 0; i < 10; i++) {
+      const r = await req(`/api/u/${o.uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "audio/mp4", "Content-Length": "10" }, body });
+      expect(r.status).toBe(200);
+    }
+    const r = await req(`/api/u/${o.uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "audio/mp4", "Content-Length": "10" }, body });
+    expect(r.status).toBe(409);
+  });
+
+  it("a reissued link replaces the old one", async () => {
+    const o = await newOrder("S-12");
+    const { reissueUploadToken } = await import("../src/db/orders");
+    await reissueUploadToken(env.DB, o.orderId, { staff: "s" });
+    expect((await req(`/api/u/${o.uploadToken}`)).status).toBe(404);
+  });
+});
+
+describe("Stream webhook", () => {
+  async function sign(body: string, time = Math.floor(Date.now() / 1000)) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("test-webhook-secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${time}.${body}`)));
+    return `time=${time},sig1=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  it("rejects bad or old signatures and marks media ready on a good one", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    mockStream(videos);
+    const o = await newOrder("S-13");
+    await consent(o.uploadToken);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const uid = Object.keys(videos)[0]!;
+    const body = JSON.stringify({ uid, readyToStream: true, duration: 30, status: { state: "ready" } });
+    expect((await req("/api/webhooks/stream", { method: "POST", body, headers: { "Webhook-Signature": "time=1,sig1=00" } })).status).toBe(401);
+    expect((await req("/api/webhooks/stream", { method: "POST", body, headers: { "Webhook-Signature": await sign(body, 1000) } })).status).toBe(401);
+    expect((await req("/api/webhooks/stream", { method: "POST", body, headers: { "Webhook-Signature": await sign(body) } })).status).toBe(200);
+    const msg = await env.DB.prepare(`SELECT status FROM messages WHERE order_id=?`).bind(o.orderId).first();
+    expect(msg).toEqual({ status: "ready" });
+  });
+});

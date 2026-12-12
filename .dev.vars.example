@@ -4,3 +4,9 @@ DEV_STAFF_EMAIL=dev@localhost
 # 로컬 전용 임의 키. 운영 키는 `wrangler secret put DATA_KEY`로만 넣습니다.
 # 새로 만들기: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 DATA_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+# 음성 재생 주소 서명용(로컬 전용 임의 값)
+MEDIA_URL_SECRET=local-dev-only-media-url-secret
+# 영상(Stream)을 로컬에서 시험하려면 아래를 채우세요. 비워 두면 음성만 시험됩니다.
+# STREAM_API_TOKEN=
+# STREAM_SIGNING_KEY_ID=
+# STREAM_SIGNING_JWK=

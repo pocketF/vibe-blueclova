@@ -15,6 +15,24 @@ export interface Env {
   /** 비밀: 개인정보(휴대폰 번호) 암호화 키, base64 32바이트 */
   DATA_KEY: string;
 
+  /** 음성 파일 저장소(R2) */
+  AUDIO: R2Bucket;
+  /** 정적 파일(업로드 화면 스크립트 등) */
+  ASSETS: Fetcher;
+
+  /** Cloudflare 계정 ID와 Stream 고객 코드(customer-XXXX.cloudflarestream.com의 XXXX) */
+  CF_ACCOUNT_ID: string;
+  STREAM_CUSTOMER_CODE: string;
+  /** 비밀: Stream 전용 API 토큰(Stream:Edit 권한만) */
+  STREAM_API_TOKEN?: string;
+  /** 비밀: Stream 서명 키 ID와 JWK(base64, 키 생성 응답 그대로) */
+  STREAM_SIGNING_KEY_ID?: string;
+  STREAM_SIGNING_JWK?: string;
+  /** 비밀: Stream 웹훅 서명 비밀 */
+  STREAM_WEBHOOK_SECRET?: string;
+  /** 비밀: 음성 파일 임시 주소 서명용 HMAC 키(임의 32바이트 이상) */
+  MEDIA_URL_SECRET?: string;
+
   VIDEO_RECOMMENDED_SECONDS: string;
   VIDEO_MAX_SECONDS: string;
   RETENTION_AFTER_FIRST_VIEW_DAYS: string;

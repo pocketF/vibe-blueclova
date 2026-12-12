@@ -22,5 +22,8 @@
     "src",
     "test",
     "vitest.config.ts"
+  ],
+  "exclude": [
+    "client"
   ]
 }
