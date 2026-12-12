@@ -1,0 +1,227 @@
+import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import app from "../src/index";
+import type { Env } from "../src/env";
+import { createOrder } from "../src/db/orders";
+import { createBatch } from "../src/db/cards";
+
+const BASE = "https://msg.test";
+const DAY = 86400_000;
+let testEnv: Env;
+
+beforeAll(async () => {
+  const kp = (await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign"],
+  )) as CryptoKeyPair;
+  testEnv = { ...env, STREAM_SIGNING_KEY_ID: "key1", STREAM_SIGNING_JWK: btoa(JSON.stringify(await crypto.subtle.exportKey("jwk", kp.privateKey))) } as Env;
+});
+afterEach(() => vi.restoreAllMocks());
+
+async function req(path: string, init?: RequestInit) {
+  const ctx = createExecutionContext();
+  const res = await app.fetch(new Request(BASE + path, init), testEnv, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+const open = (qr: string, body: object = {}, headers: Record<string, string> = {}) =>
+  req(`/api/c/${qr}/open`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+let seq = 0;
+/** 카드 1장 + (선택) 주문 연결 + (선택) 음성 업로드 */
+async function setup(opts: { link?: boolean; upload?: boolean; pin?: string; shippedAt?: number } = {}) {
+  const batch = await createBatch(env.DB, 1, { staff: "s" });
+  const card = (await env.DB.prepare(`SELECT id, qr_token FROM cards WHERE batch_id=?`).bind(batch).first<{ id: string; qr_token: string }>())!;
+  if (!opts.link) return { qr: card.qr_token };
+  const o = await createOrder(env.DB, { orderNo: `R-${++seq}`, recipientName: "김받는", buyerPhone: "01012345678" }, { staff: "s", dataKey: env.DATA_KEY });
+  if (!o.ok) throw new Error();
+  const shipped = opts.shippedAt ?? Date.now();
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE cards SET status='linked', order_id=?, linked_at=? WHERE id=?`).bind(o.orderId, shipped, card.id),
+    env.DB.prepare(`UPDATE orders SET shipped_at=? WHERE id=?`).bind(shipped, o.orderId),
+  ]);
+  await req(`/api/u/${o.uploadToken}/details`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ senderName: "이보냄", recipientLabel: "엄마", text: "사랑해요", pin: opts.pin, consents: { collect: true, overseas: true, responsibility: true } }),
+  });
+  if (opts.upload) {
+    await req(`/api/u/${o.uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "audio/mp4", "Content-Length": "100" }, body: new Uint8Array(100) });
+  }
+  return { qr: card.qr_token, orderId: o.orderId, uploadToken: o.uploadToken };
+}
+
+describe("recipient page states", () => {
+  it("unknown card", async () => {
+    const res = await req("/c/AAAAAAAAAAAAAAAAAAAAAA");
+    expect(res.status).toBe(404);
+    expect(await res.text()).toContain("카드를 확인해 주세요");
+  });
+
+  it("card not yet linked shows nothing personal", async () => {
+    const { qr } = await setup();
+    const html = await (await req(`/c/${qr}`)).text();
+    expect(html).toContain("아직 메시지가 연결되지 않은 카드예요");
+    expect((await open(qr)).status).toBe(409);
+  });
+
+  it("linked but not uploaded: '메시지를 준비 중', and it is not counted as viewed", async () => {
+    const { qr, orderId } = await setup({ link: true });
+    const html = await (await req(`/c/${qr}`)).text();
+    expect(html).toContain("메시지를 준비 중이에요");
+    expect(html).toContain("이보냄님이 준비하고 있어요");
+    expect(await (await open(qr)).json()).toEqual({ state: "preparing" });
+    const m = await env.DB.prepare(`SELECT first_viewed_at FROM messages WHERE order_id=?`).bind(orderId).first();
+    expect(m).toEqual({ first_viewed_at: null });
+  });
+
+  it("voided (replaced) card", async () => {
+    const { qr } = await setup({ link: true, upload: true });
+    await env.DB.prepare(`UPDATE cards SET status='void', voided_at=? WHERE qr_token=?`).bind(Date.now(), qr).run();
+    expect(await (await req(`/c/${qr}`)).text()).toContain("이 카드는 더 이상 쓰지 않아요");
+    expect((await open(qr)).status).toBe(409);
+  });
+
+  it("hidden and expired messages", async () => {
+    const a = await setup({ link: true, upload: true });
+    await env.DB.prepare(`UPDATE messages SET status='hidden' WHERE order_id=?`).bind(a.orderId).run();
+    expect(await (await req(`/c/${a.qr}`)).text()).toContain("볼 수 없는 메시지예요");
+    const b = await setup({ link: true, upload: true });
+    await env.DB.prepare(`UPDATE messages SET deleted_at=? WHERE order_id=?`).bind(Date.now(), b.orderId).run();
+    expect(await (await req(`/c/${b.qr}`)).text()).toContain("보관 기간이 끝난 메시지예요");
+  });
+});
+
+describe("playing a message", () => {
+  it("page GET alone (e.g. a link preview bot) does not count as viewed; opening does, and sets deletion to +30 days", async () => {
+    const { qr, orderId } = await setup({ link: true, upload: true });
+    const html = await (await req(`/c/${qr}`)).text();
+    expect(html).toContain("이보냄님이 보낸 메시지");
+    expect(html).toContain("/assets/view.js");
+    let m = await env.DB.prepare(`SELECT first_viewed_at FROM messages WHERE order_id=?`).bind(orderId).first<any>();
+    expect(m.first_viewed_at).toBeNull();
+
+    const before = Date.now();
+    const res = await open(qr);
+    expect(res.status).toBe(200);
+    const body = await res.json<any>();
+    expect(body).toMatchObject({ senderName: "이보냄", recipientLabel: "엄마", text: "사랑해요", playback: { kind: "audio" }, unlock: null });
+    expect(body.playback.src).toMatch(/^\/media\/a\/[\w-]+\?exp=\d+&sig=/);
+    m = await env.DB.prepare(`SELECT first_viewed_at, delete_at FROM messages WHERE order_id=?`).bind(orderId).first<any>();
+    expect(m.first_viewed_at).toBeGreaterThanOrEqual(before);
+    expect(m.delete_at).toBe(m.first_viewed_at + 30 * DAY);
+
+    // 두 번째로 열어도 첫 재생 시각은 그대로
+    await open(qr);
+    const again = await env.DB.prepare(`SELECT first_viewed_at FROM messages WHERE order_id=?`).bind(orderId).first<any>();
+    expect(again.first_viewed_at).toBe(m.first_viewed_at);
+  });
+
+  it("after the first view the sender can no longer replace it", async () => {
+    const { qr, uploadToken } = await setup({ link: true, upload: true });
+    await open(qr);
+    const r = await req(`/api/u/${uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "audio/mp4", "Content-Length": "10" }, body: new Uint8Array(10) });
+    expect(r.status).toBe(409);
+  });
+
+  it("video playback is a signed Stream iframe", async () => {
+    const { qr, orderId } = await setup({ link: true });
+    const msg = (await env.DB.prepare(`SELECT id FROM messages WHERE order_id=?`).bind(orderId).first<{ id: string }>())!;
+    await env.DB.prepare(`INSERT INTO media (id, message_id, kind, stream_uid, status, created_at) VALUES ('vid-r1', ?, 'video', 'ffffffffffffffffffffffffffffffff', 'ready', ?)`)
+      .bind(msg.id, Date.now())
+      .run();
+    await env.DB.prepare(`UPDATE messages SET current_media_id='vid-r1', status='ready' WHERE id=?`).bind(msg.id).run();
+    const body = await (await open(qr)).json<any>();
+    expect(body.playback.iframe).toMatch(/^https:\/\/customer-testcode\.cloudflarestream\.com\/[\w-]+\.[\w-]+\.[\w-]+\/iframe$/);
+    expect(body.playback.iframe).not.toContain("ffffffff");
+  });
+});
+
+describe("PIN", () => {
+  it("hides personal text until the right PIN, then remembers via an unlock token", async () => {
+    const { qr, orderId } = await setup({ link: true, upload: true, pin: "2468" });
+    const html = await (await req(`/c/${qr}`)).text();
+    expect(html).not.toContain("이보냄");
+    expect(html).not.toContain("사랑해요");
+
+    expect(await (await open(qr)).json()).toEqual({ needPin: true });
+    const wrong = await open(qr, { pin: "1111" });
+    expect(wrong.status).toBe(401);
+    expect((await wrong.json<any>()).error).toContain("4번 남음");
+    const m0 = await env.DB.prepare(`SELECT first_viewed_at FROM messages WHERE order_id=?`).bind(orderId).first<any>();
+    expect(m0.first_viewed_at).toBeNull();
+
+    const ok = await (await open(qr, { pin: "2468" })).json<any>();
+    expect(ok.senderName).toBe("이보냄");
+    expect(ok.unlock).toMatch(/^\d+\.[\w-]+$/);
+    const again = await open(qr, {}, { "X-Unlock": ok.unlock });
+    expect(again.status).toBe(200);
+    expect((await open(qr, {}, { "X-Unlock": "123.bad" })).status).toBe(401);
+  });
+
+  it("locks for 10 minutes after 5 wrong tries, even with the right PIN", async () => {
+    const { qr } = await setup({ link: true, upload: true, pin: "2468" });
+    for (let i = 0; i < 4; i++) expect((await open(qr, { pin: "0000" })).status).toBe(401);
+    expect((await open(qr, { pin: "0000" })).status).toBe(429);
+    const locked = await open(qr, { pin: "2468" });
+    expect(locked.status).toBe(429);
+    expect((await locked.json<any>()).error).toContain("잠");
+  });
+
+  it("the lock expires", async () => {
+    const { qr, orderId } = await setup({ link: true, upload: true, pin: "2468" });
+    for (let i = 0; i < 5; i++) await open(qr, { pin: "0000" });
+    await env.DB.prepare(`UPDATE messages SET pin_locked_until=? WHERE order_id=?`).bind(Date.now() - 1, orderId).run();
+    expect((await open(qr, { pin: "2468" })).status).toBe(200);
+  });
+
+  it("download also needs the unlock token", async () => {
+    const { qr } = await setup({ link: true, upload: true, pin: "2468" });
+    expect((await req(`/api/c/${qr}/download`)).status).toBe(401);
+    const ok = await (await open(qr, { pin: "2468" })).json<any>();
+    const dl = await req(`/api/c/${qr}/download`, { headers: { "X-Unlock": ok.unlock } });
+    expect(await dl.json()).toMatchObject({ ready: true, url: expect.stringContaining("&dl=1") });
+  });
+});
+
+describe("download", () => {
+  it("audio downloads as an attachment", async () => {
+    const { qr } = await setup({ link: true, upload: true });
+    const d = await (await req(`/api/c/${qr}/download`)).json<any>();
+    const file = await req(d.url);
+    expect(file.status).toBe(200);
+    expect(file.headers.get("Content-Disposition")).toContain('attachment; filename="blueclova-message.m4a"');
+  });
+
+  it("video: asks Stream to build the MP4, reports progress, then returns a signed downloadable link", async () => {
+    const { qr, orderId } = await setup({ link: true });
+    const msg = (await env.DB.prepare(`SELECT id FROM messages WHERE order_id=?`).bind(orderId).first<{ id: string }>())!;
+    await env.DB.prepare(`INSERT INTO media (id, message_id, kind, stream_uid, status, created_at) VALUES ('vid-d1', ?, 'video', 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', 'ready', ?)`)
+      .bind(msg.id, Date.now())
+      .run();
+    await env.DB.prepare(`UPDATE messages SET current_media_id='vid-d1', status='ready' WHERE id=?`).bind(msg.id).run();
+
+    let dl: { status: string; percentComplete: number } | null = null;
+    const posts: string[] = [];
+    const original = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = new Request(input, init);
+      if (!r.url.includes("/downloads")) return original(input, init);
+      if (r.method === "POST") {
+        posts.push(r.url);
+        dl = { status: "inprogress", percentComplete: 10 };
+      }
+      return Response.json({ result: dl ? { default: dl } : {} });
+    });
+
+    expect(await (await req(`/api/c/${qr}/download`)).json()).toEqual({ ready: false, percent: 10, error: false });
+    expect(posts).toHaveLength(1);
+    dl = { status: "ready", percentComplete: 100 };
+    const ready = await (await req(`/api/c/${qr}/download`)).json<any>();
+    expect(posts).toHaveLength(1);
+    expect(ready.url).toMatch(/^https:\/\/customer-testcode\.cloudflarestream\.com\/[\w.-]+\/downloads\/default\.mp4$/);
+    const payload = JSON.parse(atob(ready.url.split("/")[3].split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    expect(payload).toMatchObject({ sub: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", downloadable: true });
+  });
+});

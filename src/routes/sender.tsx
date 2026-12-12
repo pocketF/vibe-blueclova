@@ -20,7 +20,7 @@ import {
   type MessageRow,
 } from "../db/messages";
 import type { AppBindings, Env } from "../env";
-import { deleteMediaFile, playbackFor } from "../media";
+import { deleteMediaFile, downloadFor, playbackFor } from "../media";
 import { verifyPath } from "../lib/signed-url";
 import { createTusUpload, getVideo, StreamConfigError } from "../stream/client";
 import { SenderPage } from "../pages/sender";
@@ -197,6 +197,15 @@ senderApi.get("/:token/preview", async (c) => {
   return c.json(await playbackFor(c.env, media, 1800));
 });
 
+senderApi.get("/:token/download", async (c) => {
+  const msg = await load(c);
+  if (!msg) return notFound(c);
+  if (msg.deleted_at) return c.json({ error: lockReason(msg) }, 410);
+  const media = msg.current_media_id ? await getMedia(c.env.DB, msg.current_media_id) : null;
+  if (!media) return c.json({ error: "아직 올린 파일이 없습니다." }, 404);
+  return c.json(await downloadFor(c.env, media));
+});
+
 // ---- 음성 파일 재생 (서명 주소) ----
 
 export const mediaFiles = new Hono<AppBindings>();
@@ -221,5 +230,9 @@ mediaFiles.get("/a/:id", async (c) => {
     return new Response(obj.body, { status: 206, headers });
   }
   headers.set("Content-Length", String(obj.size));
+  if (c.req.query("dl") === "1") {
+    const ext = (obj.httpMetadata?.contentType ?? "").includes("webm") ? "webm" : (obj.httpMetadata?.contentType ?? "").includes("mpeg") ? "mp3" : "m4a";
+    headers.set("Content-Disposition", `attachment; filename="blueclova-message.${ext}"`);
+  }
   return new Response(obj.body, { status: 200, headers });
 });
