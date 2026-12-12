@@ -15,6 +15,8 @@ blueclova 영상·음성 메시지 QR 카드 서비스. 꽃 선물에 붙은 QR 
 - 개인정보(휴대폰)는 `src/lib/sealed.ts`로 암호화해 저장. 비밀 값은 Worker secret에만, 코드·커밋·프런트 빌드에 금지.
 - 매장 화면은 바쁜 날 직원이 헷갈리지 않게: 단계 최소화, 실수는 화면에서 바로 막기.
 - 사용자에게 보이는 문구는 한국어.
+- 화면은 흰 배경, 파란 포인트(`docs/DEVELOPMENT.md` 5절 디자인 규칙).
+- PR마다 `docs/DEVELOPMENT.md`의 작업 기록과 관련 절을 함께 고칩니다.
 
 ## 명령
 - `npm test` (Workers 런타임에서 vitest, D1 마이그레이션 자동 적용)

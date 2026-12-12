@@ -83,6 +83,7 @@ export function DemoResultPage(props: {
   trackingNo: string;
   trackingQrSvg: string | null;
   cardCode: string;
+  labelUrl: string;
   qrUrl: string;
   qrSvg: string;
   progress: { uploaded: boolean; packed: boolean; viewed: boolean };
@@ -153,6 +154,10 @@ export function DemoResultPage(props: {
           <br />
           (QR이 안 찍히면 포장 화면의 "코드 직접 입력"에 이 코드를 넣어도 돼요)
         </p>
+        <a class="btn" id="labelLink" href={props.labelUrl} target="_blank" rel="noopener" style="background:#f2f4f6;color:#4e5968">
+          스티커 시험 인쇄 (40×30mm)
+        </a>
+        <p class="muted" style="text-align:center">QR 스티커 프린터(Xprinter)가 연결된 컴퓨터에서 열고, 화면 안내대로 인쇄하세요.</p>
       </div>
 
       <div class="card">
