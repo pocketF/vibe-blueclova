@@ -21,8 +21,8 @@ webhooks.post("/stream", async (c) => {
   const media = await findMediaByStreamUid(c.env.DB, body.uid);
   if (!media) return c.json({ ok: true });
   if (body.readyToStream && body.status?.state === "ready") {
-    const previous = await markReady(c.env.DB, media.id, typeof body.duration === "number" ? body.duration : null);
-    if (previous) c.executionCtx.waitUntil(deleteMediaFile(c.env, previous).catch((e) => console.error(e)));
+    const obsolete = await markReady(c.env.DB, media.id, typeof body.duration === "number" ? body.duration : null);
+    if (obsolete.length) c.executionCtx.waitUntil(Promise.all(obsolete.map((m) => deleteMediaFile(c.env, m))).catch((e) => console.error(e)));
   } else if (body.status?.state === "error") {
     await markFailed(c.env.DB, media.id, "stream_error");
   }
