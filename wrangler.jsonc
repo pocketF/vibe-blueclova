@@ -1,0 +1,36 @@
+// blueclova 영상·음성 메시지 서비스 (msg.blueclova.com)
+// 비밀 값(DATA_KEY, Stream/R2 키 등)은 여기에 쓰지 않습니다.
+// 운영: `wrangler secret put DATA_KEY` / 로컬: .dev.vars 파일(커밋 금지)
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "blueclova-message",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "blueclova-message",
+      // 실제 배포 전 `wrangler d1 create blueclova-message` 결과로 바꿉니다.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "production",
+    "PUBLIC_BASE_URL": "https://msg.blueclova.com",
+    // Cloudflare Access(관리자·직원 로그인). 배포 시 대표님 계정 값으로 채웁니다.
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    // 서비스 정책 값: 코드 수정 없이 여기서 바꿉니다.
+    "VIDEO_RECOMMENDED_SECONDS": "180",
+    "VIDEO_MAX_SECONDS": "300",
+    "RETENTION_AFTER_FIRST_VIEW_DAYS": "30",
+    "RETENTION_UNVIEWED_DAYS": "90",
+    "DELETION_NOTICE_DAYS": "3",
+    // 아직 미정: 옵션 판매가, 미업로드 주문 처리(refund | credit | none | undecided)
+    "OPTION_PRICE_KRW": "",
+    "NO_UPLOAD_POLICY": "undecided"
+  }
+}

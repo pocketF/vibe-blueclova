@@ -1,98 +1,42 @@
-# Blue Clova - Video Upload System
+# blueclova 영상·음성 메시지
 
-Cloudflare Stream API를 사용하여 비디오를 업로드하고, Firebase에 비디오 ID와 비밀번호를 저장하는 시스템입니다.
+꽃 선물에 영상·음성 메시지를 담는 유료 옵션입니다. 보내는 분이 링크로 영상이나 음성을 올리면,
+받는 분은 꽃과 함께 온 카드의 QR을 찍어 앱 설치나 로그인 없이 바로 재생합니다.
 
-## 주요 기능
+기획 문서(PRD): https://claude.ai/artifact/LtjdTD3uMLASNQNkVgnjEe
+예전 목업은 [`legacy/`](legacy/)에 보관되어 있습니다(사용 안 함).
 
-- ✅ Cloudflare Stream을 통한 비디오 업로드
-- ✅ Firebase Firestore에 비디오 정보 저장
-- ✅ 6자리 비밀번호 자동 생성
-- ✅ QR 코드 생성 및 다운로드
-- ✅ 카페24 상품 상세페이지 통합
+## 1단계 진행 상황
 
-## 프로젝트 구조
+| PR | 내용 | 상태 |
+| --- | --- | --- |
+| 1 | 기반: Worker·DB 구조, 코드 생성, 암호화, 관리자 로그인, 보관기간 계산 | 이 PR |
+| 2 | 매장 관리: 주문 등록, QR 스티커 일괄 발급·라벨 파일 | 예정 |
+| 3 | 보내는 분 업로드: 영상·음성, 미리보기, 동의, 선택 PIN | 예정 |
+| 4 | 받는 분 재생: 서명 재생, 준비 중·만료 화면, 다운로드 | 예정 |
+| 5 | 포장 스캔(폰): 오늘 영상카드 목록, 송장 → 카드 연결, 마감 요약 | 예정 |
+| 6 | 보관기간 자동 삭제, 삭제 3일 전 안내 문자 | 예정 |
 
-```
-blue_clova/
-├── src/
-│   ├── components/
-│   │   ├── VideoUploader.jsx      # 비디오 업로드 컴포넌트
-│   │   └── VideoUploader.css
-│   ├── services/
-│   │   ├── cloudflareStream.js    # Cloudflare Stream API 서비스
-│   │   └── firebaseService.js     # Firebase 서비스
-│   ├── config/
-│   │   └── firebase.js            # Firebase 설정
-│   └── App.js                     # React Router 설정
-├── public/
-│   ├── index.html
-│   ├── _redirects                 # Netlify 리다이렉트
-│   └── .htaccess                  # Apache 리다이렉트
-├── worker.js                      # Cloudflare Worker 코드
-└── package.json
-```
+## 정책 값 (코드 수정 없이 `wrangler.jsonc`에서 변경)
 
-## 설치 및 실행
+| 값 | 현재 | 비고 |
+| --- | --- | --- |
+| `VIDEO_RECOMMENDED_SECONDS` | 180 | 화면 권장 길이 3분 |
+| `VIDEO_MAX_SECONDS` | 300 | 업로드 상한 5분 |
+| `RETENTION_AFTER_FIRST_VIEW_DAYS` | 30 | 첫 재생 후 30일 뒤 삭제 |
+| `RETENTION_UNVIEWED_DAYS` | 90 | 재생 안 되면 출고 후 90일 뒤 삭제 |
+| `DELETION_NOTICE_DAYS` | 3 | 삭제 3일 전 보낸 분께 다운로드 안내 |
+| `OPTION_PRICE_KRW` | (미정) | 옵션 판매가 |
+| `NO_UPLOAD_POLICY` | undecided | 미업로드 주문: refund / credit / none |
 
-### 개발 환경
+## 개발
 
-```bash
-npm install
-npm start
+```sh
+npm ci
+cp .dev.vars.example .dev.vars
+npm run db:migrate:local
+npm run dev
+npm test
 ```
 
-개발 서버가 `http://localhost:3000/video_upload`에서 실행됩니다.
-
-### 프로덕션 빌드
-
-```bash
-npm run build
-```
-
-빌드된 파일은 `build/` 폴더에 생성됩니다.
-
-## 배포
-
-### URL 경로
-
-- 개발: `http://localhost:3000/video_upload`
-- 프로덕션: `https://blueclova.com/video_upload`
-
-### 배포 방법
-
-자세한 배포 방법은 [DEPLOYMENT.md](./DEPLOYMENT.md)를 참조하세요.
-
-## 환경 변수 설정
-
-`.env` 파일을 생성하고 다음 변수를 설정하세요:
-
-```env
-# Firebase 설정
-REACT_APP_FIREBASE_API_KEY=your_firebase_api_key
-REACT_APP_FIREBASE_AUTH_DOMAIN=your_project_id.firebaseapp.com
-REACT_APP_FIREBASE_PROJECT_ID=your_project_id
-REACT_APP_FIREBASE_STORAGE_BUCKET=your_project_id.appspot.com
-REACT_APP_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
-REACT_APP_FIREBASE_APP_ID=your_app_id
-
-# Cloudflare Stream 설정
-REACT_APP_CLOUDFLARE_ACCOUNT_ID=your_account_id
-REACT_APP_CLOUDFLARE_API_TOKEN=your_api_token
-```
-
-## Cloudflare Worker 설정
-
-`worker.js` 파일을 Cloudflare Workers에 배포하고, 다음 환경 변수를 설정하세요:
-
-- `CLOUDFLARE_ACCOUNT_ID`
-- `CLOUDFLARE_API_TOKEN`
-
-자세한 설정 방법은 [cloudflare-worker-setup.md](./cloudflare-worker-setup.md)를 참조하세요.
-
-## 카페24 통합
-
-카페24 상품 상세페이지에 동영상 메시지 버튼을 추가하려면 `cafe24_integration.html` 파일을 참조하세요.
-
-## 라이선스
-
-이 프로젝트는 개인 사용 목적으로 제작되었습니다.
+배포와 비밀 값(`DATA_KEY`, Stream·R2 키) 등록은 대표님 Cloudflare 계정에서 따로 진행합니다. 비밀 값은 저장소에 넣지 않습니다.
