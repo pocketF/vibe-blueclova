@@ -101,6 +101,24 @@ describe("고정 링크 /start", () => {
     expect(row).toBeNull();
   });
 
+  it("동시에 여러 번 시도해도 한도보다 많이 확인하지 않습니다", async () => {
+    const o = await newOrder();
+    const now = Date.now();
+    const phones = Array.from({ length: 12 }, (_, i) => (i === 11 ? "01022223333" : `0109999${String(1000 + i)}`));
+    const results = await Promise.all(phones.map((phone, i) => verifyBuyer(env.DB, { orderNo: o.orderNo, phone, ipHash: `ip-par${i}` }, env.DATA_KEY, now)));
+    const checked = results.filter((r) => r.ok || r.reason === "mismatch");
+    expect(checked.length).toBeLessThanOrEqual(ORDER_MAX_FAILURES);
+    expect(results.filter((r) => !r.ok && r.reason === "locked").length).toBeGreaterThanOrEqual(12 - ORDER_MAX_FAILURES);
+  });
+
+  it("맞게 확인하면 IP 시도 횟수에서 빼 줍니다", async () => {
+    const o = await newOrder();
+    const now = Date.now();
+    for (let i = 0; i < 3; i++) await verifyBuyer(env.DB, { orderNo: o.orderNo, phone: "01022223333", ipHash: "ip-good" }, env.DATA_KEY, now + i);
+    const row = await env.DB.prepare(`SELECT failures FROM verify_attempts WHERE key = 'ip:ip-good'`).first<{ failures: number }>();
+    expect(row!.failures).toBe(0);
+  });
+
   it("한 IP에서 여러 주문번호를 바꿔 가며 틀리면 그 IP를 막습니다", async () => {
     const o = await newOrder();
     const now = Date.now();

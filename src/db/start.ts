@@ -25,23 +25,24 @@ export function normalizeOrderNo(input: string): string {
   return input.replace(/[\s-]/g, "").toUpperCase();
 }
 
-async function isLocked(db: D1Database, keys: string[], now: number): Promise<boolean> {
-  const row = await db
-    .prepare(`SELECT 1 FROM verify_attempts WHERE key IN (?1, ?2) AND locked_until > ?3 LIMIT 1`)
-    .bind(keys[0], keys[1], now)
-    .first();
-  return !!row;
-}
-
-function failureStatement(db: D1Database, key: string, max: number, windowMs: number, lockMs: number, now: number): D1PreparedStatement {
+/**
+ * 시도 1번을 먼저 "예약"합니다(실패한 것으로 미리 셈). 확인 전에 원자적으로 세므로
+ * 동시에 여러 요청이 들어와도 한도를 넘지 못합니다. 한도를 넘은 시도는 잠금을 걸고 거절합니다.
+ * 맞으면 예약을 되돌립니다(주문번호 기록 삭제, IP는 1 감소).
+ */
+function reserveStatement(db: D1Database, key: string, max: number, windowMs: number, lockMs: number, now: number): D1PreparedStatement {
   // 창(window)이 지났으면 1부터 다시 셉니다. DO UPDATE 안의 열 이름은 갱신 전 값입니다.
   return db
     .prepare(
-      `INSERT INTO verify_attempts (key, failures, window_start, locked_until) VALUES (?1, 1, ?2, NULL)
+      `INSERT INTO verify_attempts (key, failures, window_start, locked_until) VALUES (?1, 1, ?2, CASE WHEN 1 > ?4 THEN ?2 + ?5 END)
        ON CONFLICT(key) DO UPDATE SET
          failures = CASE WHEN window_start <= ?2 - ?3 THEN 1 ELSE failures + 1 END,
          window_start = CASE WHEN window_start <= ?2 - ?3 THEN ?2 ELSE window_start END,
-         locked_until = CASE WHEN window_start > ?2 - ?3 AND failures + 1 >= ?4 THEN ?2 + ?5 ELSE locked_until END`,
+         locked_until = CASE
+           WHEN locked_until > ?2 THEN locked_until
+           WHEN window_start > ?2 - ?3 AND failures + 1 > ?4 THEN ?2 + ?5
+           ELSE NULL END
+       RETURNING locked_until`,
     )
     .bind(key, now, windowMs, max, lockMs);
 }
@@ -58,7 +59,11 @@ export async function verifyBuyer(
 
   const orderKey = `o:${orderNo}`;
   const ipKey = `ip:${input.ipHash}`;
-  if (await isLocked(db, [orderKey, ipKey], now)) return { ok: false, reason: "locked" };
+  const reserved = await db.batch<{ locked_until: number | null }>([
+    reserveStatement(db, orderKey, ORDER_MAX_FAILURES, ORDER_WINDOW_MS, ORDER_LOCK_MS, now),
+    reserveStatement(db, ipKey, IP_MAX_FAILURES, IP_WINDOW_MS, IP_LOCK_MS, now),
+  ]);
+  if (reserved.some((r) => (r.results[0]?.locked_until ?? 0) > now)) return { ok: false, reason: "locked" };
 
   const { results } = await db
     .prepare(
@@ -80,16 +85,11 @@ export async function verifyBuyer(
     }
   }
 
-  if (!row || !match) {
-    await db.batch([
-      failureStatement(db, orderKey, ORDER_MAX_FAILURES, ORDER_WINDOW_MS, ORDER_LOCK_MS, now),
-      failureStatement(db, ipKey, IP_MAX_FAILURES, IP_WINDOW_MS, IP_LOCK_MS, now),
-    ]);
-    return { ok: false, reason: "mismatch" };
-  }
+  if (!row || !match) return { ok: false, reason: "mismatch" }; // 예약해 둔 실패가 그대로 남습니다.
 
   await db.batch([
     db.prepare(`DELETE FROM verify_attempts WHERE key = ?`).bind(orderKey),
+    db.prepare(`UPDATE verify_attempts SET failures = max(failures - 1, 0) WHERE key = ?`).bind(ipKey),
     eventStatement(db, { type: "start.verified", actor: "sender", orderId: row.order_id, messageId: row.message_id }, now),
   ]);
   return { ok: true, orderId: row.order_id, messageId: row.message_id, tokenHash: row.upload_token_hash };
