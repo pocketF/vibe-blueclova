@@ -58,6 +58,9 @@ describe("고정 링크 /start", () => {
     expect(html).toContain("김받는님께 보낼 메시지");
     // 삭제 안내 문자의 링크가 이 화면으로 오므로 저장 버튼이 있어야 합니다.
     expect(html).toContain('id="download"');
+    // 올린 뒤 마무리할 "완료" 버튼과 마무리 화면
+    expect(html).toContain('id="finish"');
+    expect(html).toContain('id="step-finished"');
     const token = loc.split("/").pop()!;
     const api = await req(`/api/u/${token}`);
     expect(api.status).toBe(200);

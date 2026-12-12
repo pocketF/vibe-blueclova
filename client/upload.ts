@@ -305,6 +305,22 @@ async function loadPreview() {
   } catch {}
 }
 
+// "완료": 할 일이 끝났다는 마무리 화면. 서버 상태는 바꾸지 않습니다(올린 순간 이미 등록됨).
+const FLOW = ["locked", "step-details", "step-upload", "step-done"];
+let finished = false;
+$("finish").addEventListener("click", () => {
+  finished = true;
+  FLOW.forEach((id) => show(id, false));
+  show("step-finished", true);
+  window.scrollTo(0, 0);
+});
+$("backToEdit").addEventListener("click", (e) => {
+  e.preventDefault();
+  finished = false;
+  show("step-finished", false);
+  render();
+});
+
 function render() {
   const s = state;
   if (s.locked) {
@@ -325,6 +341,7 @@ function render() {
   show("redo-box", canUpload && !!s.current && !s.pending);
   show("download-box", !!s.current);
   if (s.current) loadPreview();
+  if (finished) FLOW.forEach((id) => show(id, false)); // 마무리 화면에서는 새로고침 결과가 화면을 덮지 않게
   clearTimeout(pollTimer);
   if (s.pending) pollTimer = window.setTimeout(refresh, 5000);
 }
