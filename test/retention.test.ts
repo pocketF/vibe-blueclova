@@ -4,7 +4,7 @@ import app from "../src/index";
 import type { Env } from "../src/env";
 import { createOrder } from "../src/db/orders";
 import { FAILED_GRACE_MS, runRetention, STALE_UPLOAD_MS } from "../src/jobs/retention";
-import { addPendingMedia, findByUploadToken, markReady } from "../src/db/messages";
+import { addPendingMedia, findByUploadToken, markReady, saveDetails } from "../src/db/messages";
 import { deleteMediaFile } from "../src/media";
 import type { SmsMessage, SmsSender } from "../src/sms";
 
@@ -219,6 +219,34 @@ describe("uploads racing with expiry", () => {
     const obsolete = await markReady(env.DB, id, 1, now + 20);
     expect(obsolete.map((x) => x.id)).toEqual([id]);
     expect(await env.DB.prepare(`SELECT current_media_id FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ current_media_id: m.mediaId });
+  });
+
+  it("if re-deleting a late-written file fails, a later run still removes it", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    const id = crypto.randomUUID();
+    const key = `test/${id}`;
+    await env.DB.prepare(`INSERT INTO media (id, message_id, kind, r2_key, status, created_at, deleted_at) VALUES (?, ?, 'audio', ?, 'deleted', ?, ?)`)
+      .bind(id, m.messageId, key, now - 2 * FAILED_GRACE_MS, now - FAILED_GRACE_MS)
+      .run();
+    await env.AUDIO.put(key, new Uint8Array(1)); // 늦게 끝난 쓰기
+    const obsolete = await markReady(env.DB, id, 1, now);
+    expect(obsolete.map((x) => x.id)).toEqual([id]);
+    // 이번 삭제는 실패했다고 치고(아무것도 안 함) 정리 작업을 돌림
+    await runRetention(testEnv, now, LIMITS);
+    expect(await env.AUDIO.head(key)).toBeNull();
+    expect(await env.DB.prepare(`SELECT status FROM media WHERE id=?`).bind(id).first()).toEqual({ status: "deleted" });
+  });
+
+  it("details saved while the message expires do not bring personal data back", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    const msg = (await findByUploadToken(env.DB, m.uploadToken))!; // 만료 전에 읽어 둔 상태
+    await setDeleteAt(m.messageId, now - 1);
+    await runRetention(testEnv, now, LIMITS);
+    const r = await saveDetails(env.DB, msg, { senderName: "다시", recipientLabel: "엄마", text: "되살아남?", consentVersion: "x" }, now + 1);
+    expect(r.ok).toBe(false);
+    expect(await env.DB.prepare(`SELECT sender_name, text FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ sender_name: null, text: null });
   });
 
   it("files left on an already-deleted message are swept", async () => {
