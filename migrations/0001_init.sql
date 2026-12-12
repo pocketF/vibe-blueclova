@@ -37,7 +37,9 @@ CREATE TABLE messages (
   deletion_notice_sent_at INTEGER,
   deleted_at              INTEGER,
   created_at              INTEGER NOT NULL,
-  updated_at              INTEGER NOT NULL
+  updated_at              INTEGER NOT NULL,
+  -- 현재 미디어는 반드시 이 메시지 소유여야 합니다(다른 주문 영상 연결 방지).
+  FOREIGN KEY (current_media_id, id) REFERENCES media(id, message_id)
 );
 CREATE INDEX messages_delete_at ON messages(delete_at) WHERE deleted_at IS NULL;
 
@@ -55,6 +57,7 @@ CREATE TABLE media (
   created_at  INTEGER NOT NULL,
   ready_at    INTEGER,
   deleted_at  INTEGER,
+  UNIQUE (id, message_id),
   CHECK ((kind = 'video' AND stream_uid IS NOT NULL AND r2_key IS NULL)
       OR (kind = 'audio' AND r2_key IS NOT NULL AND stream_uid IS NULL))
 );
@@ -81,7 +84,10 @@ CREATE TABLE cards (
   linked_by   TEXT,
   voided_at   INTEGER,
   created_at  INTEGER NOT NULL,
-  CHECK ((status = 'unused') = (order_id IS NULL))
+  -- 미사용은 주문 없음, 연결은 주문 필수, 폐기는 둘 다 허용(인쇄 불량·분실 카드 폐기)
+  CHECK ((status = 'unused' AND order_id IS NULL)
+      OR (status = 'linked' AND order_id IS NOT NULL)
+      OR status = 'void')
 );
 CREATE INDEX cards_batch ON cards(batch_id);
 -- 한 주문에는 살아 있는 카드가 1장만 (카드 교체 시 이전 카드는 void)

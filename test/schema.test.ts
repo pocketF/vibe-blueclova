@@ -81,4 +81,42 @@ describe("schema rules", () => {
     await expect(add("v2", "video", null, "x")).rejects.toThrow(/CHECK/);
     await expect(add("a2", "audio", "uid2", null)).rejects.toThrow(/CHECK/);
   });
+
+  it("current media must belong to the same message", async () => {
+    await seedOrder("oA");
+    await seedOrder("oB");
+    for (const [m, o] of [["mA", "oA"], ["mB", "oB"]]) {
+      await env.DB.prepare(
+        `INSERT INTO messages (id, order_id, upload_token_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+      )
+        .bind(m, o, `h-${m}`, now, now)
+        .run();
+    }
+    for (const [v, m] of [["vA", "mA"], ["vB", "mB"]]) {
+      await env.DB.prepare(
+        `INSERT INTO media (id, message_id, kind, stream_uid, created_at) VALUES (?, ?, 'video', ?, ?)`,
+      )
+        .bind(v, m, `uid-${v}`, now)
+        .run();
+    }
+    const point = (msg: string, media: string | null) =>
+      env.DB.prepare(`UPDATE messages SET current_media_id=? WHERE id=?`).bind(media, msg).run();
+    await point("mA", "vA");
+    await expect(point("mA", "vB")).rejects.toThrow(/FOREIGN KEY/);
+    await expect(point("mA", "nope")).rejects.toThrow(/FOREIGN KEY/);
+    await point("mA", null);
+  });
+
+  it("an unused card can be voided without an order", async () => {
+    await seedCards("b3", 1);
+    await env.DB.prepare(`UPDATE cards SET status='void', voided_at=? WHERE id='b3-c0'`).bind(now).run();
+    const row = await env.DB.prepare(`SELECT status, order_id FROM cards WHERE id='b3-c0'`).first();
+    expect(row).toEqual({ status: "void", order_id: null });
+  });
+
+  it("an unused card cannot carry an order", async () => {
+    await seedOrder("o6");
+    await seedCards("b4", 1);
+    await expect(env.DB.prepare(`UPDATE cards SET order_id='o6' WHERE id='b4-c0'`).run()).rejects.toThrow(/CHECK/);
+  });
 });
