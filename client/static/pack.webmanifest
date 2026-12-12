@@ -1,0 +1,9 @@
+{
+  "name": "blueclova 포장 스캔",
+  "short_name": "포장 스캔",
+  "start_url": "/admin/pack",
+  "display": "standalone",
+  "background_color": "#101814",
+  "theme_color": "#18241e",
+  "lang": "ko"
+}

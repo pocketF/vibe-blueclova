@@ -9,10 +9,11 @@
     "db:migrate:local": "wrangler d1 migrations apply blueclova-message --local",
     "typecheck": "tsc --noEmit && tsc --noEmit -p client",
     "test": "vitest run",
-    "build": "esbuild client/upload.ts client/view.ts --bundle --minify --target=es2020,safari14 --outdir=public/assets",
+    "build": "esbuild client/upload.ts client/view.ts client/pack.ts --bundle --minify --target=es2020,safari15 --outdir=public/assets && cp node_modules/zxing-wasm/dist/reader/zxing_reader.wasm client/static/pack.webmanifest public/assets/",
     "pretest": "npm run build"
   },
   "dependencies": {
+    "barcode-detector": "^3.2.6",
     "hono": "^4.13.24",
     "jose": "^6.3.1",
     "tus-js-client": "^4.3.1",

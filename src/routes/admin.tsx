@@ -9,6 +9,7 @@ import { createOrder, importOrders, importTracking, listOrders, reissueUploadTok
 import type { AppBindings } from "../env";
 import { kstDate, normalizeDate } from "../lib/time";
 import { CardsPage } from "../pages/cards";
+import { packPage } from "./pack";
 import { OrdersPage, type CreatedLink } from "../pages/orders";
 
 export const adminPages = new Hono<AppBindings>();
@@ -26,6 +27,7 @@ async function renderOrders(c: Context<AppBindings>, extra: Partial<Parameters<t
 }
 
 adminPages.get("/", (c) => c.redirect("/admin/orders"));
+adminPages.route("/pack", packPage);
 adminPages.get("/orders", (c) => renderOrders(c));
 
 adminPages.post("/orders", async (c) => {
