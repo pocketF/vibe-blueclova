@@ -23,8 +23,9 @@ const show = (id: string, on = true) => $(id).classList.toggle("hidden", !on);
 let orders: Order[] = [];
 let order: Order | null = null; // 고른 주문
 let card: string | null = null; // 먼저 찍은 카드
-let replaceMode = false;
+let replaceFor: string | null = null; // "카드 바꾸기"를 누른 주문 id. 다른 주문을 고르면 풀립니다.
 let busy = false;
+let linking = false; // 연결 요청 중에는 주문·카드 선택을 바꿀 수 없습니다.
 let resetTimer: number | undefined;
 
 // ------------------------------------------------------------------ 소리·진동
@@ -61,9 +62,10 @@ function who(o: Order) {
 }
 
 function idle() {
+  if (linking) return;
   order = null;
   card = null;
-  replaceMode = false;
+  replaceFor = null;
   show("cancel", false);
   show("replace", false);
   prompt("", "① 송장 바코드를 찍으세요", "또는 아래 목록에서 받는 분 이름을 누르세요");
@@ -121,19 +123,23 @@ async function loadList() {
 }
 
 // ------------------------------------------------------------------ 흐름
+const replacing = (o: Order | null) => !!o && replaceFor === o.id;
+
 function selectOrder(o: Order) {
+  if (linking) return;
   clearTimeout(resetTimer);
+  if (replaceFor !== o.id) replaceFor = null;
   order = o;
   show("cancel", true);
   renderList();
-  if (o.cardCode && !replaceMode) {
+  if (o.cardCode && !replacing(o)) {
     show("replace", true);
     prompt("warn", `이미 카드가 연결된 주문이에요`, `${who(o)} · 카드 ${o.cardCode}. 카드가 망가졌다면 "카드 바꾸기"`);
     beep(false);
     return;
   }
   show("replace", false);
-  if (card) return link();
+  if (card) return void link().catch(offline);
   prompt("", "② 카드 QR을 찍으세요", who(o));
   beep(true);
 }
@@ -145,6 +151,7 @@ async function onTracking(value: string) {
     beep(false);
     prompt("err", d.error ?? "송장을 찾지 못했어요", "영상카드 주문이 아니면 카드를 넣지 마세요.");
     order = null;
+    replaceFor = null;
     renderList();
     return;
   }
@@ -154,27 +161,38 @@ async function onTracking(value: string) {
 
 function onCard(value: string) {
   card = value;
-  if (order && (!order.cardCode || replaceMode)) return link();
+  if (order && (!order.cardCode || replacing(order))) return link();
   beep(true);
   show("cancel", true);
   prompt("", "카드를 읽었어요. 이제 송장 바코드를 찍으세요", "또는 목록에서 받는 분 이름을 누르세요");
 }
 
 async function link() {
-  if (!order || !card) return;
-  const res = await fetch("/api/admin/pack/link", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ orderId: order.id, card, replace: replaceMode }),
-  });
-  const d = await res.json();
+  if (!order || !card || linking) return;
+  // 보낸 주문·카드를 고정: 응답을 기다리는 동안 목록을 눌러도 바뀌지 않습니다.
   const o = order;
+  const c = card;
+  const replace = replacing(o);
+  linking = true;
+  prompt("", "연결하는 중…", who(o));
+  let res: Response;
+  let d: { ok?: boolean; code?: string; error?: string; cardCode?: string; replaced?: string | null };
+  try {
+    res = await fetch("/api/admin/pack/link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orderId: o.id, card: c, replace }),
+    });
+    d = await res.json();
+  } finally {
+    linking = false;
+  }
   card = null;
   if (res.ok && d.ok) {
     beep(true);
     prompt("ok", `연결 완료 ✓ ${o.recipientName}`, d.replaced ? `카드 ${d.replaced} → ${d.cardCode}로 바꿨어요` : `카드 ${d.cardCode}`);
     order = null;
-    replaceMode = false;
+    replaceFor = null;
     show("replace", false);
     show("cancel", false);
     await loadList();
@@ -198,7 +216,7 @@ let lastAt = 0;
 async function handle(value: string) {
   const v = value.trim();
   const now = Date.now();
-  if (busy || (v === last && now - lastAt < 3000)) return;
+  if (busy || linking || (v === last && now - lastAt < 3000)) return;
   last = v;
   lastAt = now;
   busy = true;
@@ -207,11 +225,15 @@ async function handle(value: string) {
     if (looksLikeCard(v)) await Promise.resolve(onCard(v));
     else await onTracking(v);
   } catch {
-    beep(false);
-    prompt("err", "연결이 끊겼어요", "인터넷 연결을 확인하고 다시 찍어 주세요.");
+    offline();
   } finally {
     busy = false;
   }
+}
+
+function offline() {
+  beep(false);
+  prompt("err", "연결이 끊겼어요", "인터넷 연결을 확인하고 다시 찍어 주세요.");
 }
 
 // ------------------------------------------------------------------ 카메라
@@ -249,7 +271,8 @@ $("camStart").addEventListener("click", () => {
 });
 $("cancel").addEventListener("click", idle);
 $("replace").addEventListener("click", () => {
-  replaceMode = true;
+  if (linking || !order) return;
+  replaceFor = order.id;
   show("replace", false);
   prompt("warn", "새 카드 QR을 찍으세요", order ? `${who(order)} · 이전 카드 ${order.cardCode}는 바로 못 쓰게 돼요` : "");
 });
