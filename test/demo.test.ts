@@ -2,7 +2,7 @@ import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:
 import { describe, expect, it } from "vitest";
 import app from "../src/index";
 import type { Env } from "../src/env";
-import { DEMO_ACTOR_PREFIX, DEMO_DAILY_LIMIT } from "../src/routes/demo";
+import { DEMO_ACTOR_PREFIX, DEMO_DAILY_LIMIT, demoActor } from "../src/routes/demo";
 import { createOrder } from "../src/db/orders";
 import { createBatch } from "../src/db/cards";
 import { kstDate } from "../src/lib/time";
@@ -18,10 +18,19 @@ async function req(path: string, init?: RequestInit, e: Env = onEnv) {
   return res;
 }
 
-function post(body: Record<string, string>, origin: string | null = BASE, e: Env = onEnv) {
+function postRaw(body: Record<string, string>, origin: string | null = BASE, e: Env = onEnv) {
   const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
   if (origin) headers.Origin = origin;
   return req("/demo", { method: "POST", headers, body: new URLSearchParams(body).toString(), redirect: "manual" }, e);
+}
+
+/** 만들기에 성공하면 303으로 결과 주소(/demo/r/<키>)로 가므로, 그 화면까지 따라갑니다. */
+async function post(body: Record<string, string>, origin: string | null = BASE, e: Env = onEnv) {
+  const res = await postRaw(body, origin, e);
+  if (res.status !== 303) return res;
+  const loc = res.headers.get("Location")!;
+  expect(loc).toMatch(/^\/demo\/r\/[A-Za-z0-9_-]{22}$/);
+  return req(loc, undefined, e);
 }
 
 describe("시험 사이트 전용 시범 주문 /demo", () => {
@@ -55,8 +64,9 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "null", "Sec-Fetch-Site": "same-origin" },
       body: "phone=010-1234-5678",
+      redirect: "manual",
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(303);
   });
 
   it("시범 주문(송장 포함)과 카드를 만들고, 업로드 → 시범 포장 연결 → QR 재생 순서가 됩니다", async () => {
@@ -177,6 +187,29 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect(await again.text()).toContain("이미 다른 시범 주문에 썼어요");
     // 형식이 틀린 번호
     expect((await post({ phone: "010-1234-5678", tracking: "12-3" })).status).toBe(400);
+  });
+
+  it("결과 화면은 새로고침해도 주문이 또 생기지 않고, 진행 상황이 바뀝니다", async () => {
+    const raw = await postRaw({ phone: "010-1234-5678" });
+    expect(raw.status).toBe(303);
+    const loc = raw.headers.get("Location")!;
+    const count = async () => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM orders`).first<{ n: number }>())!.n;
+    const before = await count();
+    const a = await (await req(loc)).text();
+    const b = await (await req(loc)).text();
+    expect(await count()).toBe(before);
+    expect(a).toContain("1 영상 올리기: <b>아직</b>");
+    expect(a.match(/id="orderNo">([^<]+)</)![1]).toBe(b.match(/id="orderNo">([^<]+)</)![1]);
+    // 포장 연결 뒤에는 2단계가 완료로 보입니다.
+    const key = loc.split("/").pop()!;
+    const id = (await env.DB.prepare(`SELECT id FROM orders WHERE created_by = ?`).bind(await demoActor(key)).first<{ id: string }>())!.id;
+    const card = a.match(/id="qrLink" href="([^"]+)"/)![1]!;
+    const link = await req(`/api/demo/pack/${key}/link`, { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ orderId: id, card }) });
+    expect(link.status).toBe(200);
+    expect(await (await req(loc)).text()).toContain("2 포장 연결: <b>✓ 완료</b>");
+    // 잘못된 키
+    expect((await req("/demo/r/short")).status).toBe(404);
+    expect((await req("/demo/r/AAAAAAAAAAAAAAAAAAAAAA")).status).toBe(404);
   });
 
   it("휴대폰 번호가 틀리면 만들지 않고 알려 줍니다", async () => {

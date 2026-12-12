@@ -85,7 +85,9 @@ export function DemoResultPage(props: {
   cardCode: string;
   qrUrl: string;
   qrSvg: string;
+  progress: { uploaded: boolean; packed: boolean; viewed: boolean };
 }) {
+  const mark = (done: boolean) => (done ? "✓ 완료" : "아직");
   return (
     <Shell cfg={props.cfg}>
       <h1>시범 주문이 만들어졌어요</h1>
@@ -95,7 +97,12 @@ export function DemoResultPage(props: {
           {props.orderNo}
         </div>
         <p class="muted">
-          이 화면은 다시 열 수 없으니 시험이 끝날 때까지 닫지 마세요. 컴퓨터에 이 화면을 띄워 두고 휴대폰으로 QR을 찍으며 1→2→3 순서로 해 보세요. 휴대폰 하나로 할 때는 각 단계의 버튼을 누르면 돼요.
+          컴퓨터에 이 화면을 띄워 두고 휴대폰으로 QR을 찍으며 1→2→3 순서로 해 보세요. 새로고침하면 아래 진행 상황이 바뀌어요(새 주문이 생기지 않아요).
+        </p>
+        <p id="progress">
+          1 영상 올리기: <b>{mark(props.progress.uploaded)}</b>
+          <br />2 포장 연결: <b>{mark(props.progress.packed)}</b>
+          <br />3 받는 분 재생: <b>{mark(props.progress.viewed)}</b>
         </p>
       </div>
 

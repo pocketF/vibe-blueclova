@@ -176,6 +176,20 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                     다시 올리기
                   </button>
                 </div>
+                <div style="margin-top:12px" id="finish-box">
+                  <button class="primary" type="button" id="finish">
+                    완료
+                  </button>
+                </div>
+              </section>
+
+              <section class="card hidden" id="step-finished">
+                <h2>메시지가 등록됐어요</h2>
+                <p>꽃과 함께 전달돼요. 받는 분이 카드의 QR을 찍으면 바로 보실 수 있어요.</p>
+                <p class="muted">이제 이 창을 닫으셔도 돼요. 받는 분이 열어 보기 전까지는 같은 링크로 들어와 다시 올리거나 저장할 수 있어요.</p>
+                <a href="#" id="backToEdit" class="muted">
+                  메시지 다시 보기
+                </a>
               </section>
               <p class="muted" style="text-align:center">
                 받는 분이 처음 재생한 날부터 {cfg.retentionAfterFirstViewDays}일 뒤 자동으로 삭제돼요.

@@ -31,6 +31,9 @@ let replaceFor: string | null = null; // "카드 바꾸기"를 누른 주문 id.
 let busy = false;
 let pending = false; // 송장 조회·연결 요청 중에는 주문·카드 선택을 바꿀 수 없습니다.
 let resetTimer: number | undefined;
+let lastTracking: string | null = null; // 지금 고른 주문을 찾을 때 찍은 송장 값
+// 방금 연결을 끝낸 송장·카드 값. 카메라 앞에 그대로 있어 다시 읽혀도 잠시 무시합니다(같은 경고가 반복되지 않게).
+let recent: { values: string[]; until: number } = { values: [], until: 0 };
 
 // ------------------------------------------------------------------ 소리·진동
 let audio: AudioContext | null = null;
@@ -137,9 +140,13 @@ function selectOrder(o: Order) {
   show("cancel", true);
   renderList();
   if (o.cardCode && !replacing(o)) {
+    // 바쁜 날 같은 송장을 다시 찍는 일은 흔합니다: 경고 대신 "이미 끝났어요"로 알리고 다음으로 넘어갑니다.
+    // 먼저 찍어 둔 카드는 붙이지 않고 버립니다(교체는 "카드 바꾸기"를 누를 때만).
+    card = null;
     show("replace", true);
-    prompt("warn", `이미 카드가 연결된 주문이에요`, `${who(o)} · 카드 ${o.cardCode}. 카드가 망가졌다면 "카드 바꾸기"`);
-    beep(false);
+    prompt("ok", `이미 연결된 주문이에요 ✓`, `${who(o)} · 카드 ${o.cardCode} · 다음 송장을 찍으세요`);
+    beep(true);
+    resetTimer = window.setTimeout(idle, 4000);
     return;
   }
   show("replace", false);
@@ -165,6 +172,7 @@ async function onTracking(value: string) {
     pending = false; // 조회 중에는 목록 선택·취소가 막혀 있어 응답이 다른 선택을 덮어쓰지 않습니다.
   }
   if (!res.ok || !d.order) {
+    lastTracking = null;
     beep(false);
     prompt("err", d.error ?? "송장을 찾지 못했어요", "영상카드 주문이 아니면 카드를 넣지 마세요.");
     order = null;
@@ -172,6 +180,7 @@ async function onTracking(value: string) {
     renderList();
     return;
   }
+  lastTracking = value;
   const found = d.order;
   const o = orders.find((x) => x.id === found.id) ?? found;
   selectOrder(o);
@@ -210,6 +219,7 @@ async function link() {
   }
   card = null;
   if (res.ok && d.ok) {
+    recent = { values: [c, ...(lastTracking ? [lastTracking] : [])], until: Date.now() + 15000 };
     beep(true);
     prompt("ok", `연결 완료 ✓ ${o.recipientName}`, d.replaced ? `카드 ${d.replaced} → ${d.cardCode}로 바꿨어요` : `카드 ${d.cardCode}`);
     order = null;
@@ -219,6 +229,14 @@ async function link() {
     // 초기화 예약을 목록 새로고침 전에: 그 사이 다음 주문을 고르면 selectOrder가 이 예약을 지웁니다.
     resetTimer = window.setTimeout(idle, 2500);
     await loadList();
+    return;
+  }
+  if (d.code === "same_card") {
+    beep(true);
+    prompt("ok", `이미 연결된 카드예요 ✓`, `${who(o)} · 다음 송장을 찍으세요`);
+    order = null;
+    show("cancel", false);
+    resetTimer = window.setTimeout(idle, 3000);
     return;
   }
   beep(false);
@@ -238,6 +256,7 @@ async function handle(value: string) {
   const v = value.trim();
   const now = Date.now();
   if (busy || pending || (v === last && now - lastAt < 3000)) return;
+  if (now < recent.until && recent.values.includes(v)) return; // 방금 연결한 송장·카드가 다시 읽힘
   last = v;
   lastAt = now;
   busy = true;
@@ -357,6 +376,7 @@ $("camStart").addEventListener("click", () => {
 $("cancel").addEventListener("click", idle);
 $("replace").addEventListener("click", () => {
   if (pending || !order) return;
+  clearTimeout(resetTimer); // 교체를 고른 동안에는 처음 화면으로 돌아가지 않습니다(취소는 "처음부터")
   replaceFor = order.id;
   show("replace", false);
   prompt("warn", "새 카드 QR을 찍으세요", order ? `${who(order)} · 이전 카드 ${order.cardCode}는 바로 못 쓰게 돼요` : "");

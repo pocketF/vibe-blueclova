@@ -128,8 +128,14 @@ function durationOf(file: File, kind: "video" | "audio"): Promise<number | null>
   });
 }
 
+/** 이 브라우저에서 올리거나 녹음하는 중인지(이때 창을 닫으면 안 되므로 "완료"를 숨깁니다) */
+function localBusy(): boolean {
+  return !$("progress").classList.contains("hidden") || !$("recorder").classList.contains("hidden");
+}
+
 function uploading(on: boolean) {
   show("progress", on);
+  show("finish-box", !on);
   show("choices", !on);
   show("pickAudio", !on);
   if (on) setBar(0, "올리는 중…");
@@ -240,12 +246,14 @@ async function startRecording() {
     stream.getTracks().forEach((t) => t.stop());
     show("recorder", false);
     show("choices", true);
+    show("finish-box", true);
     const seconds = Math.min((Date.now() - started) / 1000, state.limits.maxSeconds);
     if (seconds < 1) return;
     uploadAudio(new Blob(chunks, { type: recorder?.mimeType || mime || "audio/mp4" }), seconds);
   };
   show("choices", false);
   show("recorder", true);
+  show("finish-box", false);
   recorder.start(1000);
 }
 
@@ -305,6 +313,26 @@ async function loadPreview() {
   } catch {}
 }
 
+// "완료": 할 일이 끝났다는 마무리 화면. 서버 상태는 바꾸지 않습니다(올린 순간 이미 등록됨).
+const FLOW = ["locked", "step-details", "step-upload", "step-done"];
+let finished = false;
+let flowShown: string[] = []; // 완료 전에 보이던 단계(돌아올 때 그대로 되살림)
+$("finish").addEventListener("click", () => {
+  if (localBusy()) return; // 다시 올리는 중·녹음 중에는 닫으면 안 됩니다
+  finished = true;
+  flowShown = FLOW.filter((id) => !$(id).classList.contains("hidden"));
+  FLOW.forEach((id) => show(id, false));
+  show("step-finished", true);
+  window.scrollTo(0, 0);
+});
+$("backToEdit").addEventListener("click", (e) => {
+  e.preventDefault();
+  finished = false;
+  show("step-finished", false);
+  flowShown.forEach((id) => show(id, true));
+  render();
+});
+
 function render() {
   const s = state;
   if (s.locked) {
@@ -325,6 +353,11 @@ function render() {
   show("redo-box", canUpload && !!s.current && !s.pending);
   show("download-box", !!s.current);
   if (s.current) loadPreview();
+  if (finished && !s.current && !s.pending) {
+    // 완료 뒤 영상 처리가 실패해 등록된 메시지가 없어졌으면 마무리 화면을 걷고 다시 올리기 화면을 보여 줍니다.
+    finished = false;
+    show("step-finished", false);
+  } else if (finished) FLOW.forEach((id) => show(id, false)); // 마무리 화면에서는 새로고침 결과가 화면을 덮지 않게
   clearTimeout(pollTimer);
   if (s.pending) pollTimer = window.setTimeout(refresh, 5000);
 }

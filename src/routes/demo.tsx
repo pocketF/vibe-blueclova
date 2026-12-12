@@ -26,6 +26,7 @@ import { DemoFormPage, DemoResultPage } from "../pages/demo";
 
 /** 하루(한국 날짜)에 만들 수 있는 시범 주문 수. 시험 사이트라도 무한히 쌓이지 않게 막습니다. */
 export const DEMO_DAILY_LIMIT = 30;
+const GENERATED_MARK = " · 시험용 송장";
 /** 시범 주문·카드의 created_by 앞머리. 뒤에 참가자 키의 해시가 붙습니다. */
 export const DEMO_ACTOR_PREFIX = "demo:";
 const KEY_PATTERN = /^[A-Za-z0-9_-]{22}$/;
@@ -131,27 +132,51 @@ demoPages.post("/", async (c) => {
   const deleteAt = computeDeleteAt({ shippedAt: now, firstViewedAt: null }, cfg);
   await c.env.DB.prepare(`UPDATE messages SET delete_at = ? WHERE order_id = ? AND delete_at IS NULL`).bind(deleteAt, order.orderId).run();
 
-  const batchId = await createBatch(c.env.DB, 1, { staff: actor, note: `시범 주문 ${order.orderNo}`, now });
-  const card = await c.env.DB.prepare(`SELECT qr_token, short_code FROM cards WHERE batch_id = ?`).bind(batchId).first<{ qr_token: string; short_code: string }>();
+  // 묶음 메모에 시험용 송장인지 남겨 결과 화면이 송장 QR을 그릴지 정합니다.
+  await createBatch(c.env.DB, 1, { staff: actor, note: `시범 주문 ${order.orderNo}${ownTracking ? "" : GENERATED_MARK}`, now });
+  // 결과 화면은 주소(/demo/r/<키>)로 보냅니다. 새로고침해도 시범 주문이 또 생기지 않고, 나중에 다시 열 수 있습니다.
+  return c.redirect(`/demo/r/${key}`, 303);
+});
 
+/** 시범 주문 결과·진행 화면. 키를 가진 사람만 열 수 있고, 새로고침하면 진행 상태가 갱신됩니다. */
+demoPages.get("/r/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const actor = await demoActor(key);
+  const row = await c.env.DB.prepare(
+    `SELECT o.order_no, o.tracking_no, o.shipped_at, m.current_media_id IS NOT NULL AS has_media, m.first_viewed_at
+     FROM orders o JOIN messages m ON m.order_id = o.id WHERE o.created_by = ?`,
+  )
+    .bind(actor)
+    .first<{ order_no: string; tracking_no: string; shipped_at: number | null; has_media: number; first_viewed_at: number | null }>();
+  const card = await c.env.DB.prepare(
+    `SELECT c.qr_token, c.short_code, b.note FROM cards c JOIN card_batches b ON b.id = c.batch_id WHERE b.created_by = ? ORDER BY c.created_at LIMIT 1`,
+  )
+    .bind(actor)
+    .first<{ qr_token: string; short_code: string; note: string | null }>();
+  if (!row || !card) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const cfg = loadConfig(c.env);
   const base = c.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
-  const qrUrl = cardUrl(base, card!.qr_token);
-  const startUrl = `${base}/start?order=${encodeURIComponent(order.orderNo)}`;
+  const qrUrl = cardUrl(base, card.qr_token);
+  const startUrl = `${base}/start?order=${encodeURIComponent(row.order_no)}`;
   const packUrl = `${base}/demo/pack/${key}`;
-  const trackingShown = /^\d{11}$/.test(trackingNo) ? `${trackingNo.slice(0, 3)}-${trackingNo.slice(3, 7)}-${trackingNo.slice(7)}` : trackingNo;
+  const t = row.tracking_no;
+  const generated = (card.note ?? "").endsWith(GENERATED_MARK);
+  const trackingShown = /^\d{11}$/.test(t) ? `${t.slice(0, 3)}-${t.slice(3, 7)}-${t.slice(7)}` : t;
   return c.html(
     <DemoResultPage
       cfg={cfg}
-      orderNo={order.orderNo}
+      orderNo={row.order_no}
       startUrl={startUrl}
       startQrSvg={qrSvg(startUrl)}
       packUrl={packUrl}
       packQrSvg={qrSvg(packUrl)}
       trackingNo={trackingShown}
-      trackingQrSvg={ownTracking ? null : qrSvg(trackingNo)}
-      cardCode={card!.short_code}
+      trackingQrSvg={generated ? qrSvg(t) : null}
+      cardCode={card.short_code}
       qrUrl={qrUrl}
       qrSvg={qrSvg(qrUrl)}
+      progress={{ uploaded: !!row.has_media, packed: row.shipped_at !== null, viewed: row.first_viewed_at !== null }}
     />,
   );
 });
