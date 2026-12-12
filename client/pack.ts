@@ -147,6 +147,11 @@ function selectOrder(o: Order) {
 
 async function onTracking(value: string) {
   if (pending) return;
+  // 새 송장을 찍은 순간 이전 선택은 무효: 조회가 실패(네트워크 등)해도 이전 주문에 카드가 붙지 않게.
+  order = null;
+  replaceFor = null;
+  show("replace", false);
+  renderList();
   pending = true;
   let res: Response;
   let d: { error?: string; order?: Order };
@@ -194,6 +199,9 @@ async function link() {
       body: JSON.stringify({ orderId: o.id, card: c, replace }),
     });
     d = await res.json();
+  } catch (e) {
+    card = null; // 실패한 카드가 다음에 고르는 주문에 자동으로 붙지 않게
+    throw e;
   } finally {
     pending = false;
   }
