@@ -61,4 +61,5 @@ export interface Staff {
   email: string;
 }
 
-export type AppBindings = { Bindings: Env; Variables: { staff: Staff } };
+/** packScope: 시범 포장 API가 정하는 범위(이 생성자의 주문·카드만). 관리 화면은 비워 둡니다. */
+export type AppBindings = { Bindings: Env; Variables: { staff: Staff; packScope?: string } };

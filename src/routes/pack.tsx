@@ -15,14 +15,16 @@ packPage.get("/", (c) => {
 
 /**
  * 스캔 화면이 부르는 API. 관리 화면은 /api/admin/pack(전체 주문),
- * 시험 사이트의 시범 포장 화면은 /api/demo/pack(scope: 시범 주문·시범 카드만)에 붙습니다.
+ * 시험 사이트의 시범 포장 화면은 /api/demo/pack/<참가자 키>에 붙고, 앞 단계에서 packScope를 정해
+ * 그 참가자가 만든 시범 주문·카드만 다룹니다.
  */
-export function makePackApi(scope: { createdBy?: string } = {}) {
+export function makePackApi() {
 const packApi = new Hono<AppBindings>();
+const scopeOf = (c: { get: (k: "packScope") => string | undefined }) => ({ createdBy: c.get("packScope") });
 
 packApi.get("/list", async (c) => {
   const date = normalizeDate(c.req.query("date") ?? "") ?? kstDate();
-  const rows = await packList(c.env.DB, date, scope);
+  const rows = await packList(c.env.DB, date, scopeOf(c));
   return c.json({
     date,
     total: rows.length,
@@ -39,7 +41,7 @@ packApi.get("/list", async (c) => {
 
 packApi.post("/lookup", async (c) => {
   const body = await c.req.json<{ tracking?: unknown }>().catch(() => ({}) as { tracking?: unknown });
-  const r = await lookupTracking(c.env.DB, typeof body.tracking === "string" ? body.tracking : "", scope);
+  const r = await lookupTracking(c.env.DB, typeof body.tracking === "string" ? body.tracking : "", scopeOf(c));
   if (!r.ok) return c.json(r, r.code === "not_video" ? 404 : 400);
   const o = r.order;
   return c.json({
@@ -58,6 +60,7 @@ packApi.post("/lookup", async (c) => {
 packApi.post("/link", async (c) => {
   const body = await c.req.json<{ orderId?: unknown; card?: unknown; replace?: unknown }>().catch(() => ({}) as Record<string, unknown>);
   if (typeof body.orderId !== "string" || typeof body.card !== "string") return c.json({ ok: false, code: "bad_input", error: "잘못된 요청입니다." }, 400);
+  const scope = scopeOf(c);
   if (scope.createdBy && !(await inScope(c.env.DB, body.orderId, body.card, scope.createdBy))) {
     return c.json({ ok: false, code: "unknown_card", error: "시범 주문과 시범 카드끼리만 연결할 수 있어요." }, 409);
   }

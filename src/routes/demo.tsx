@@ -3,7 +3,9 @@
  * 직원 관리 화면(로그인) 없이 손님 흐름을 바로 시험하려고 둡니다.
  * 휴대폰 번호를 넣으면 시범 주문 1건(오늘 출고, 시험용 송장번호) + 아직 연결 안 된 QR 카드 1장을 만듭니다.
  * 시험 순서: ① 보내는 분 /start 업로드 → ② 시범 포장 화면(/demo/pack)에서 송장 QR과 카드 QR을 차례로 찍어 연결
- * → ③ 받는 분처럼 카드 QR을 찍어 재생. 시범 포장 API는 시범 주문·시범 카드끼리만 연결합니다.
+ * → ③ 받는 분처럼 카드 QR을 찍어 재생.
+ * 시범 주문마다 참가자 키(난수)를 만들어 포장 화면 주소에 넣고, 주문·카드의 created_by를 그 키에서 만든 값으로 둡니다.
+ * 시범 포장 API는 그 키의 주문·카드만 보고 연결하므로, 다른 참가자의 시범 주문은 보지도 바꾸지도 못합니다.
  * DEMO_ORDERS가 "on"일 때만 열리고, 실제 서비스(wrangler 최상위 설정)에는 켜지 않습니다.
  */
 import { Hono } from "hono";
@@ -17,11 +19,20 @@ import { makePackApi } from "./pack";
 import { PackPage } from "../pages/pack";
 import { qrSvg } from "../lib/qr";
 import { kstDate } from "../lib/time";
+import { sha256Hex } from "../lib/hash";
+import { randomToken } from "../lib/random";
+import { computeDeleteAt } from "../lib/retention";
 import { DemoFormPage, DemoResultPage } from "../pages/demo";
 
 /** 하루(한국 날짜)에 만들 수 있는 시범 주문 수. 시험 사이트라도 무한히 쌓이지 않게 막습니다. */
 export const DEMO_DAILY_LIMIT = 30;
-export const DEMO_ACTOR = "demo";
+/** 시범 주문·카드의 created_by 앞머리. 뒤에 참가자 키의 해시가 붙습니다. */
+export const DEMO_ACTOR_PREFIX = "demo:";
+const KEY_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+
+export async function demoActor(key: string): Promise<string> {
+  return DEMO_ACTOR_PREFIX + (await sha256Hex(`demo|${key}`)).slice(0, 32);
+}
 
 const demoOnly = createMiddleware<AppBindings>(async (c, next) => {
   if ((c.env.DEMO_ORDERS ?? "").trim() !== "on") return c.json({ error: "찾을 수 없습니다." }, 404);
@@ -35,15 +46,24 @@ demoPages.use("*", demoOnly, sameOriginWrites);
 demoPages.get("/", (c) => c.html(<DemoFormPage cfg={loadConfig(c.env)} />));
 
 /** 시범 포장 화면: 관리 화면의 포장 스캔과 같은 화면, API만 /api/demo/pack */
-demoPages.get("/pack", (c) => c.html(<PackPage staff="시범" api="/api/demo/pack" backHref="/demo" backLabel="시범 주문" />));
+demoPages.get("/pack/:key", (c) => {
+  const key = c.req.param("key");
+  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  return c.html(<PackPage staff="시범" api={`/api/demo/pack/${key}`} backHref="/demo" backLabel="시범 주문" />);
+});
 
-/** /api/demo/pack: 로그인 대신 "demo" 직원으로 보고, 시범 주문·시범 카드만 다룹니다. */
+/** /api/demo/pack/<참가자 키>: 로그인 대신 그 참가자로 보고, 그 참가자의 시범 주문·카드만 다룹니다. */
 export const demoPackApi = new Hono<AppBindings>();
-demoPackApi.use("*", demoOnly, sameOriginWrites, async (c, next) => {
-  c.set("staff", { email: DEMO_ACTOR });
+demoPackApi.use("*", demoOnly, sameOriginWrites);
+demoPackApi.use("/:key/*", async (c, next) => {
+  const key = c.req.param("key");
+  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const actor = await demoActor(key);
+  c.set("staff", { email: actor });
+  c.set("packScope", actor);
   await next();
 });
-demoPackApi.route("/", makePackApi({ createdBy: DEMO_ACTOR }));
+demoPackApi.route("/:key", makePackApi());
 
 /** 한국 날짜 기준 오늘 0시(UTC 밀리초) */
 function kstDayStart(now: number): number {
@@ -80,6 +100,8 @@ demoPages.post("/", async (c) => {
     return c.html(<DemoFormPage cfg={cfg} error={`오늘은 시범 주문을 ${DEMO_DAILY_LIMIT}건까지 만들 수 있어요. 내일 다시 해 주세요.`} />, 429);
   }
 
+  const key = randomToken();
+  const actor = await demoActor(key);
   let order: Awaited<ReturnType<typeof createOrder>> | null = null;
   let trackingNo = "";
   for (let i = 0; i < 3; i++) {
@@ -89,7 +111,7 @@ demoPages.post("/", async (c) => {
     order = await createOrder(
       c.env.DB,
       { orderNo, recipientName: recipient, buyerName: "시범 주문", buyerPhone: phone, shipDate: kstDate(now), trackingNo },
-      { staff: DEMO_ACTOR, dataKey: c.env.DATA_KEY, now },
+      { staff: actor, dataKey: c.env.DATA_KEY, now },
     );
     if (order.ok || (order.error !== "이미 등록된 주문입니다." && order.error !== "다른 주문에 이미 있는 송장번호입니다.")) break;
   }
@@ -98,13 +120,17 @@ demoPages.post("/", async (c) => {
     return c.html(<DemoFormPage cfg={cfg} error={order?.error ?? "시범 주문을 만들지 못했어요."} />, 400);
   }
 
-  const batchId = await createBatch(c.env.DB, 1, { staff: DEMO_ACTOR, note: `시범 주문 ${order.orderNo}`, now });
+  // 포장 단계를 건너뛰어도 올린 파일이 남지 않게, 만들 때부터 삭제 기한을 둡니다(안 열린 메시지 기준).
+  const deleteAt = computeDeleteAt({ shippedAt: now, firstViewedAt: null }, cfg);
+  await c.env.DB.prepare(`UPDATE messages SET delete_at = ? WHERE order_id = ? AND delete_at IS NULL`).bind(deleteAt, order.orderId).run();
+
+  const batchId = await createBatch(c.env.DB, 1, { staff: actor, note: `시범 주문 ${order.orderNo}`, now });
   const card = await c.env.DB.prepare(`SELECT qr_token, short_code FROM cards WHERE batch_id = ?`).bind(batchId).first<{ qr_token: string; short_code: string }>();
 
   const base = c.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
   const qrUrl = cardUrl(base, card!.qr_token);
   const startUrl = `${base}/start?order=${encodeURIComponent(order.orderNo)}`;
-  const packUrl = `${base}/demo/pack`;
+  const packUrl = `${base}/demo/pack/${key}`;
   const trackingShown = `${trackingNo.slice(0, 3)}-${trackingNo.slice(3, 7)}-${trackingNo.slice(7)}`;
   return c.html(
     <DemoResultPage
