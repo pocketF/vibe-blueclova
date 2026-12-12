@@ -51,3 +51,21 @@ describe("admin pages", () => {
     expect(list).toContain("&lt;script&gt;");
   });
 });
+
+describe("label print page", () => {
+  it("renders one label page per unused card with QR and code", async () => {
+    await post("/admin/cards/batches", { quantity: "4", note: "print" });
+    const page = await (await app.request(`${ORIGIN}/admin/cards`, {}, devEnv)).text();
+    const href = page.match(/\/admin\/cards\/batches\/[^"]+\/print/)![0];
+    const html = await (await app.request(`${ORIGIN}${href}?w=50&h=30`, {}, devEnv)).text();
+    expect(html.match(/class="label"/g)).toHaveLength(4);
+    expect(html.match(/<svg /g)).toHaveLength(4);
+    expect(html).toContain("@page{size:50mm 30mm;margin:0}");
+    expect(html).toMatch(/[2-9A-Z]{4}<br\/>[2-9A-Z]{4}/);
+  });
+
+  it("ignores silly label sizes", async () => {
+    const { parseLabelSize } = await import("../src/pages/labels");
+    expect(parseLabelSize("5", "abc")).toEqual({ w: 40, h: 30 });
+  });
+});

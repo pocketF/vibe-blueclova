@@ -73,12 +73,8 @@ export function cardUrl(baseUrl: string, qrToken: string): string {
  * 엑셀에서 한글이 깨지지 않도록 BOM을 붙입니다.
  */
 export async function exportBatchCsv(db: D1Database, batchId: string, baseUrl: string): Promise<string | null> {
-  const batch = await db.prepare(`SELECT id FROM card_batches WHERE id = ?`).bind(batchId).first();
-  if (!batch) return null;
-  const { results } = await db
-    .prepare(`SELECT qr_token, short_code FROM cards WHERE batch_id = ? AND status = 'unused' ORDER BY short_code`)
-    .bind(batchId)
-    .all<{ qr_token: string; short_code: string }>();
+  const results = await unusedCards(db, batchId);
+  if (!results) return null;
   const lines = ["번호,코드,QR주소"];
   results.forEach((c, i) => lines.push(`${i + 1},${c.short_code},${cardUrl(baseUrl, c.qr_token)}`));
   return `﻿${lines.join("\r\n")}\r\n`;
@@ -112,4 +108,14 @@ export async function voidCardByShortCode(
     eventStatement(db, { type: "card.voided", actor: ctx.staff, cardId: card.id, orderId: card.order_id, detail: { reason: ctx.reason ?? null } }, now),
   ]);
   return { ok: true };
+}
+
+export async function unusedCards(db: D1Database, batchId: string): Promise<{ qr_token: string; short_code: string }[] | null> {
+  const batch = await db.prepare(`SELECT id FROM card_batches WHERE id = ?`).bind(batchId).first();
+  if (!batch) return null;
+  const { results } = await db
+    .prepare(`SELECT qr_token, short_code FROM cards WHERE batch_id = ? AND status = 'unused' ORDER BY short_code`)
+    .bind(batchId)
+    .all<{ qr_token: string; short_code: string }>();
+  return results;
 }
