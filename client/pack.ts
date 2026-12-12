@@ -72,7 +72,7 @@ function idle() {
   replaceFor = null;
   show("cancel", false);
   show("replace", false);
-  prompt("", "① 송장 바코드를 찍으세요", "또는 아래 목록에서 받는 분 이름을 누르세요");
+  prompt("", "① 송장 바코드를 카메라에 비추세요", "또는 아래 목록에서 받는 분 이름을 누르세요");
   renderList();
 }
 
@@ -144,7 +144,7 @@ function selectOrder(o: Order) {
   }
   show("replace", false);
   if (card) return void link().catch(offline);
-  prompt("", "② 카드 QR을 찍으세요", who(o));
+  prompt("", "② 이어서 카드 QR을 카메라에 비추세요", `${who(o)} · 이 화면 그대로 두고 찍으면 돼요`);
   beep(true);
 }
 
@@ -182,7 +182,7 @@ function onCard(value: string) {
   if (order && (!order.cardCode || replacing(order))) return link();
   beep(true);
   show("cancel", true);
-  prompt("", "카드를 읽었어요. 이제 송장 바코드를 찍으세요", "또는 목록에서 받는 분 이름을 누르세요");
+  prompt("", "카드를 읽었어요. 이어서 송장 바코드를 비추세요", "또는 목록에서 받는 분 이름을 누르세요");
 }
 
 async function link() {
@@ -258,31 +258,95 @@ function offline() {
 }
 
 // ------------------------------------------------------------------ 카메라
-async function startCamera() {
+// 한 번 켜면 계속 켜져 있어야 합니다(송장 → 카드를 같은 화면에서 이어서 찍음).
+// 아이폰은 소리 재생·키보드·화면 전환 뒤에 카메라 화면이 멈추거나 까매질 수 있어서,
+// 1초마다 살펴보고 멈췄으면 다시 재생하고, 끊겼으면 다시 켭니다. 그래도 안 되면 "카메라 다시 켜기"를 보여 줍니다.
+let stream: MediaStream | null = null;
+let detector: InstanceType<typeof BarcodeDetector> | null = null;
+let ticking = false;
+let lastTime = -1;
+let stuckSince = 0;
+let restarting = false;
+
+function cameraOff(message: string) {
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = null;
+  $("camStart").textContent = "카메라 다시 켜기";
+  $("camMsg").textContent = message;
+  show("camOff", true);
+}
+
+async function openStream(): Promise<boolean> {
   const video = $("video") as HTMLVideoElement;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false,
     });
     video.srcObject = stream;
     await video.play();
+    lastTime = -1;
+    stuckSince = 0;
+    show("camOff", false);
+    return true;
   } catch {
+    cameraOff("카메라가 꺼졌어요. 아래 버튼을 눌러 다시 켜 주세요.");
+    return false;
+  }
+}
+
+async function keepAlive() {
+  if (!stream || restarting || document.hidden) return;
+  const video = $("video") as HTMLVideoElement;
+  const track = stream.getVideoTracks()[0];
+  if (!track || track.readyState === "ended") {
+    restarting = true;
+    await openStream();
+    restarting = false;
+    return;
+  }
+  if (video.paused) {
+    video.play().catch(() => {});
+    return;
+  }
+  // 재생 중인데 화면이 3초 넘게 그대로면(까만 화면) 다시 켭니다.
+  if (video.currentTime === lastTime) {
+    stuckSince ||= Date.now();
+    if (Date.now() - stuckSince > 3000) {
+      restarting = true;
+      await openStream();
+      restarting = false;
+    }
+  } else {
+    lastTime = video.currentTime;
+    stuckSince = 0;
+  }
+}
+
+async function startCamera() {
+  if (!(await openStream())) {
     prompt("err", "카메라를 켜지 못했어요", "브라우저 설정에서 카메라를 허용하거나, '코드 직접 입력'을 쓰세요.");
     return;
   }
-  show("camOff", false);
-  const detector = new BarcodeDetector({ formats: ["qr_code", "code_128", "code_39", "code_93", "ean_13", "itf", "codabar"] });
+  detector ??= new BarcodeDetector({ formats: ["qr_code", "code_128", "code_39", "code_93", "ean_13", "itf", "codabar"] });
+  if (ticking) return;
+  ticking = true;
+  const video = $("video") as HTMLVideoElement;
   const tick = async () => {
-    if (video.readyState >= 2 && !busy) {
+    if (stream && video.readyState >= 2 && !busy) {
       try {
-        const found = await detector.detect(video);
+        const found = await detector!.detect(video);
         if (found[0]?.rawValue) await handle(found[0].rawValue);
       } catch {}
     }
     setTimeout(tick, 200);
   };
   tick();
+  setInterval(keepAlive, 1000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void keepAlive();
+  });
 }
 
 // ------------------------------------------------------------------ 버튼
@@ -306,6 +370,8 @@ $("manual").addEventListener("submit", (e) => {
   const input = $("manualInput") as HTMLInputElement;
   const v = input.value.trim();
   input.value = "";
+  input.blur();
+  show("manual", false);
   if (v) {
     last = "";
     handle(v);

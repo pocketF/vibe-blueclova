@@ -139,8 +139,13 @@ export function DemoResultPage(props: {
 
       <div class="card">
         <h2>카드 스티커 QR</h2>
-        <p class="muted">2번에서 송장 다음에 이 QR을 찍어요. 꽃에 붙는 스티커와 같은 QR이에요 (코드 {props.cardCode}).</p>
+        <p class="muted">2번에서 송장 다음에 이 QR을 찍어요. 꽃에 붙는 스티커와 같은 QR이에요.</p>
         <div class="qr" id="cardQr" dangerouslySetInnerHTML={{ __html: props.qrSvg }} />
+        <p class="muted" style="text-align:center">
+          카드 코드 <span class="big" id="cardCode">{props.cardCode}</span>
+          <br />
+          (QR이 안 찍히면 포장 화면의 "코드 직접 입력"에 이 코드를 넣어도 돼요)
+        </p>
       </div>
 
       <div class="card">
