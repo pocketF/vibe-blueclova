@@ -161,6 +161,24 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect((await req(`/demo/pack/${attacker.key}`, undefined, env as Env)).status).toBe(404);
   });
 
+  it("실제 송장번호를 넣으면 그 번호로 만들고, 바코드 값(Codabar 앞뒤 문자 포함)으로 찾을 수 있습니다", async () => {
+    const res = await post({ phone: "010-1234-5678", tracking: "953-0295-3793" });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("송장번호 953-0295-3793");
+    expect(html).not.toContain('id="trackingQr"');
+    const key = html.match(/\/demo\/pack\/([A-Za-z0-9_-]{22})"/)![1]!;
+    const look = await req(`/api/demo/pack/${key}/lookup`, { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ tracking: "A95302953793A" }) });
+    expect(look.status).toBe(200);
+
+    // 같은 송장번호로 또 만들면 알기 쉽게 알려 줍니다.
+    const again = await post({ phone: "010-1234-5678", tracking: "95302953793" });
+    expect(again.status).toBe(400);
+    expect(await again.text()).toContain("이미 다른 시범 주문에 썼어요");
+    // 형식이 틀린 번호
+    expect((await post({ phone: "010-1234-5678", tracking: "12-3" })).status).toBe(400);
+  });
+
   it("휴대폰 번호가 틀리면 만들지 않고 알려 줍니다", async () => {
     const res = await post({ phone: "12345" });
     expect(res.status).toBe(400);
