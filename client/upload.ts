@@ -128,8 +128,14 @@ function durationOf(file: File, kind: "video" | "audio"): Promise<number | null>
   });
 }
 
+/** 이 브라우저에서 올리거나 녹음하는 중인지(이때 창을 닫으면 안 되므로 "완료"를 숨깁니다) */
+function localBusy(): boolean {
+  return !$("progress").classList.contains("hidden") || !$("recorder").classList.contains("hidden");
+}
+
 function uploading(on: boolean) {
   show("progress", on);
+  show("finish-box", !on);
   show("choices", !on);
   show("pickAudio", !on);
   if (on) setBar(0, "올리는 중…");
@@ -240,12 +246,14 @@ async function startRecording() {
     stream.getTracks().forEach((t) => t.stop());
     show("recorder", false);
     show("choices", true);
+    show("finish-box", true);
     const seconds = Math.min((Date.now() - started) / 1000, state.limits.maxSeconds);
     if (seconds < 1) return;
     uploadAudio(new Blob(chunks, { type: recorder?.mimeType || mime || "audio/mp4" }), seconds);
   };
   show("choices", false);
   show("recorder", true);
+  show("finish-box", false);
   recorder.start(1000);
 }
 
@@ -309,6 +317,7 @@ async function loadPreview() {
 const FLOW = ["locked", "step-details", "step-upload", "step-done"];
 let finished = false;
 $("finish").addEventListener("click", () => {
+  if (localBusy()) return; // 다시 올리는 중·녹음 중에는 닫으면 안 됩니다
   finished = true;
   FLOW.forEach((id) => show(id, false));
   show("step-finished", true);

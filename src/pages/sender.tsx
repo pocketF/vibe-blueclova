@@ -176,7 +176,7 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                     다시 올리기
                   </button>
                 </div>
-                <div style="margin-top:12px">
+                <div style="margin-top:12px" id="finish-box">
                   <button class="primary" type="button" id="finish">
                     완료
                   </button>
