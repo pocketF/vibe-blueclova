@@ -19,17 +19,18 @@ export interface PackRow {
   has_media: number;
 }
 
-export async function packList(db: D1Database, shipDate: string): Promise<PackRow[]> {
+/** createdBy: 시험 사이트의 시범 포장 화면은 시범 주문만 봅니다. */
+export async function packList(db: D1Database, shipDate: string, opts: { createdBy?: string } = {}): Promise<PackRow[]> {
   const { results } = await db
     .prepare(
       `SELECT o.id, o.order_no, o.recipient_name, o.tracking_no, o.ship_date, c.short_code AS card_code,
               m.status AS message_status, (m.current_media_id IS NOT NULL) AS has_media
        FROM orders o JOIN messages m ON m.order_id = o.id
        LEFT JOIN cards c ON c.order_id = o.id AND c.status = 'linked'
-       WHERE o.ship_date = ?
+       WHERE o.ship_date = ?${opts.createdBy ? " AND o.created_by = ?" : ""}
        ORDER BY (c.id IS NOT NULL), o.recipient_name`,
     )
-    .bind(shipDate)
+    .bind(...(opts.createdBy ? [shipDate, opts.createdBy] : [shipDate]))
     .all<PackRow>();
   return results;
 }
@@ -37,7 +38,7 @@ export async function packList(db: D1Database, shipDate: string): Promise<PackRo
 export type LookupResult = { ok: true; order: PackRow } | { ok: false; code: "not_video" | "bad_input"; error: string };
 
 /** 송장 바코드로 영상카드 주문 찾기 */
-export async function lookupTracking(db: D1Database, raw: string): Promise<LookupResult> {
+export async function lookupTracking(db: D1Database, raw: string, opts: { createdBy?: string } = {}): Promise<LookupResult> {
   const tracking = normalizeTracking(raw);
   if (!tracking || !/^[A-Za-z0-9]{6,30}$/.test(tracking)) return { ok: false, code: "bad_input", error: "송장번호를 읽지 못했어요. 다시 찍어 주세요." };
   const order = await db
@@ -46,9 +47,9 @@ export async function lookupTracking(db: D1Database, raw: string): Promise<Looku
               m.status AS message_status, (m.current_media_id IS NOT NULL) AS has_media
        FROM orders o JOIN messages m ON m.order_id = o.id
        LEFT JOIN cards c ON c.order_id = o.id AND c.status = 'linked'
-       WHERE o.tracking_no = ?`,
+       WHERE o.tracking_no = ?${opts.createdBy ? " AND o.created_by = ?" : ""}`,
     )
-    .bind(tracking)
+    .bind(...(opts.createdBy ? [tracking, opts.createdBy] : [tracking]))
     .first<PackRow>();
   if (!order) return { ok: false, code: "not_video", error: "영상카드 대상이 아닌 송장이에요. 카드를 넣지 마세요." };
   return { ok: true, order };

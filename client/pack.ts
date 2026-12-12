@@ -6,6 +6,9 @@
 import { BarcodeDetector, prepareZXingModule } from "barcode-detector/ponyfill";
 import { looksLikeCard } from "../src/lib/scan";
 
+// 포장 API 주소: 관리 화면은 /api/admin/pack, 시험 사이트의 시범 포장 화면은 /api/demo/pack
+const API = document.querySelector<HTMLScriptElement>("script[data-api]")?.dataset.api ?? "/api/admin/pack";
+
 prepareZXingModule({
   overrides: { locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? `/assets/${path}` : prefix + path) },
 });
@@ -109,7 +112,7 @@ function renderList() {
 }
 
 async function loadList() {
-  const res = await fetch("/api/admin/pack/list");
+  const res = await fetch(`${API}/list`);
   if (!res.ok) {
     prompt("err", "목록을 불러오지 못했어요", "로그인이 풀렸다면 새로고침해 주세요.");
     return;
@@ -156,7 +159,7 @@ async function onTracking(value: string) {
   let res: Response;
   let d: { error?: string; order?: Order };
   try {
-    res = await fetch("/api/admin/pack/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tracking: value }) });
+    res = await fetch(`${API}/lookup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tracking: value }) });
     d = await res.json();
   } finally {
     pending = false; // 조회 중에는 목록 선택·취소가 막혀 있어 응답이 다른 선택을 덮어쓰지 않습니다.
@@ -193,7 +196,7 @@ async function link() {
   let res: Response;
   let d: { ok?: boolean; code?: string; error?: string; cardCode?: string; replaced?: string | null };
   try {
-    res = await fetch("/api/admin/pack/link", {
+    res = await fetch(`${API}/link`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ orderId: o.id, card: c, replace }),

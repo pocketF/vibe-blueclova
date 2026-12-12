@@ -95,6 +95,8 @@
         "NO_UPLOAD_POLICY": "undecided",
         "BRAND_NAME": "포켓플라워(시험)",
         "SMS_PROVIDER": "none",
+        // 시험 사이트 전용 "시범 주문 만들기"(/demo). 실제 서비스(위 최상위 vars)에는 넣지 않습니다.
+        "DEMO_ORDERS": "on",
         "CAFE24_MALL_ID": "",
         "CAFE24_CLIENT_ID": "",
         "CAFE24_SMS_SENDER_NO": ""
