@@ -22,7 +22,7 @@ import {
 import type { AppBindings, Env } from "../env";
 import { deleteMediaFile, downloadFor, playbackFor } from "../media";
 import { verifyPath } from "../lib/signed-url";
-import { createTusUpload, getVideo, StreamConfigError } from "../stream/client";
+import { createTusUpload, deleteVideo, getVideo, StreamConfigError } from "../stream/client";
 import { SenderPage } from "../pages/sender";
 
 export const MAX_VIDEO_BYTES = 2 * 1024 ** 3; // 2GB (5분 4K 영상 여유)
@@ -147,7 +147,12 @@ senderApi.post("/:token/tus", async (c) => {
   if (length > MAX_VIDEO_BYTES) return c.json({ error: "파일이 너무 큽니다(최대 2GB). 화질을 낮춰 다시 찍어 주세요." }, 413);
   const cfg = loadConfig(c.env);
   const upload = await createTusUpload(c.env, { uploadLength: length, maxDurationSeconds: cfg.videoMaxSeconds, messageId: msg.id });
-  await addPendingMedia(c.env.DB, msg, { kind: "video", streamUid: upload.uid, sizeBytes: length });
+  const mediaId = await addPendingMedia(c.env.DB, msg, { kind: "video", streamUid: upload.uid, sizeBytes: length });
+  if (!mediaId) {
+    // 그 사이 보관 기간이 끝났거나 받는 분이 열어 봄: 방금 만든 업로드 자리를 지웁니다.
+    c.executionCtx.waitUntil(deleteVideo(c.env, upload.uid).catch((e) => console.error("업로드 자리 삭제 실패", e)));
+    return c.json({ error: "이제 메시지를 바꿀 수 없습니다. 화면을 새로 고쳐 주세요." }, 409);
+  }
   return c.body(null, 201, {
     Location: upload.uploadUrl,
     "Tus-Resumable": "1.0.0",
@@ -175,6 +180,7 @@ senderApi.put("/:token/audio", async (c) => {
   if (!body) return c.json({ error: "파일이 비어 있습니다." }, 400);
   const r2Key = `audio/${msg.id}/${crypto.randomUUID()}`;
   const mediaId = await addPendingMedia(c.env.DB, msg, { kind: "audio", r2Key, sizeBytes: length });
+  if (!mediaId) return c.json({ error: "이제 메시지를 바꿀 수 없습니다. 화면을 새로 고쳐 주세요." }, 409);
   try {
     // 선언한 크기만큼만 받습니다(더 길면 R2가 거부).
     await c.env.AUDIO.put(r2Key, body.pipeThrough(new FixedLengthStream(length)), { httpMetadata: { contentType: type } });

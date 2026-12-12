@@ -118,24 +118,40 @@ export async function uploadAllowed(db: D1Database, msg: MessageRow): Promise<st
   return null;
 }
 
-/** 새 업로드 시작. 이전에 끝나지 않은 업로드는 실패 처리합니다(한 번에 하나만). */
+/**
+ * 새 업로드 시작. 이전에 끝나지 않은 업로드는 실패 처리합니다(한 번에 하나만).
+ * 메시지가 그 사이 만료·삭제됐으면 아무것도 만들지 않고 null을 돌려줍니다(호출한 쪽이 만든 파일을 지웁니다).
+ */
 export async function addPendingMedia(
   db: D1Database,
   msg: MessageRow,
   m: { kind: "video" | "audio"; streamUid?: string; r2Key?: string; sizeBytes: number },
   now = Date.now(),
-): Promise<string> {
+): Promise<string | null> {
   const id = crypto.randomUUID();
-  await db.batch([
-    db.prepare(`UPDATE media SET status = 'failed' WHERE message_id = ? AND status IN ('uploading','processing')`).bind(msg.id),
+  const [inserted] = await db.batch([
     db
-      .prepare(`INSERT INTO media (id, message_id, kind, stream_uid, r2_key, size_bytes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'uploading', ?)`)
+      .prepare(
+        `INSERT INTO media (id, message_id, kind, stream_uid, r2_key, size_bytes, status, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'uploading', ?7 FROM messages
+         WHERE id = ?2 AND deleted_at IS NULL AND first_viewed_at IS NULL AND (delete_at IS NULL OR delete_at > ?7)`,
+      )
       .bind(id, msg.id, m.kind, m.streamUid ?? null, m.r2Key ?? null, m.sizeBytes, now),
     db
-      .prepare(`UPDATE messages SET status = CASE WHEN current_media_id IS NULL THEN 'processing' ELSE status END, updated_at = ? WHERE id = ?`)
-      .bind(now, msg.id),
-    eventStatement(db, { type: "media.upload_started", actor: "sender", messageId: msg.id, orderId: msg.order_id, detail: { kind: m.kind, mediaId: id, size: m.sizeBytes } }, now),
+      .prepare(
+        `UPDATE media SET status = 'failed'
+         WHERE message_id = ?1 AND id != ?2 AND status IN ('uploading','processing') AND EXISTS (SELECT 1 FROM media WHERE id = ?2)`,
+      )
+      .bind(msg.id, id),
+    db
+      .prepare(
+        `UPDATE messages SET status = CASE WHEN current_media_id IS NULL THEN 'processing' ELSE status END, updated_at = ?1
+         WHERE id = ?2 AND EXISTS (SELECT 1 FROM media WHERE id = ?3)`,
+      )
+      .bind(now, msg.id, id),
   ]);
+  if (!inserted!.meta.changes) return null;
+  await eventStatement(db, { type: "media.upload_started", actor: "sender", messageId: msg.id, orderId: msg.order_id, detail: { kind: m.kind, mediaId: id, size: m.sizeBytes } }, now).run();
   return id;
 }
 
@@ -180,6 +196,7 @@ export async function markReady(db: D1Database, mediaId: string, durationS: numb
     .prepare(
       `UPDATE messages SET current_media_id = ?1, status = 'ready', updated_at = ?2
        WHERE id = ?3 AND first_viewed_at IS NULL
+         AND deleted_at IS NULL AND (delete_at IS NULL OR delete_at > ?2)
          AND current_media_id IS ?4
          AND EXISTS (SELECT 1 FROM media WHERE id = ?1 AND message_id = ?3 AND status IN ('uploading','processing'))`,
     )

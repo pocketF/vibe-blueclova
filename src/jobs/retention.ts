@@ -135,10 +135,10 @@ async function expireMessages(env: Env, now: number, limit: number, report: Rete
 }
 
 async function sweepMedia(env: Env, now: number, limit: number, report: RetentionReport) {
-  // 현재 메시지가 아닌 파일만: 교체된 이전 파일, 실패한 업로드, 오래 멈춘 업로드
+  // 현재 메시지가 아닌 파일(교체된 이전 파일, 실패한 업로드, 오래 멈춘 업로드), 그리고 이미 삭제된 메시지에 남은 파일 전부
   const { results } = await env.DB.prepare(
     `SELECT f.* FROM media f JOIN messages m ON m.id = f.message_id
-     WHERE (m.current_media_id IS NULL OR m.current_media_id != f.id)
+     WHERE (m.deleted_at IS NOT NULL OR m.current_media_id IS NULL OR m.current_media_id != f.id)
        AND (f.status = 'ready'
          OR (f.status = 'failed' AND f.created_at < ?)
          OR (f.status IN ('uploading','processing') AND f.created_at < ?))
@@ -152,7 +152,7 @@ async function sweepMedia(env: Env, now: number, limit: number, report: Retentio
       // 현재 파일이 아닐 때만(완료 처리가 방금 이 파일로 교체했다면 건너뜀). 실패로 바꾼 뒤에는 완료 처리가 교체할 수 없습니다.
       const r = await env.DB.prepare(
         `UPDATE media SET status = 'failed' WHERE id = ?1 AND status IN ('uploading','processing')
-           AND NOT EXISTS (SELECT 1 FROM messages WHERE id = ?2 AND current_media_id = ?1)`,
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE id = ?2 AND current_media_id = ?1 AND deleted_at IS NULL)`,
       )
         .bind(f.id, f.message_id)
         .run();

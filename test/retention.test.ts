@@ -4,7 +4,7 @@ import app from "../src/index";
 import type { Env } from "../src/env";
 import { createOrder } from "../src/db/orders";
 import { FAILED_GRACE_MS, runRetention, STALE_UPLOAD_MS } from "../src/jobs/retention";
-import { markReady } from "../src/db/messages";
+import { addPendingMedia, findByUploadToken, markReady } from "../src/db/messages";
 import { deleteMediaFile } from "../src/media";
 import type { SmsMessage, SmsSender } from "../src/sms";
 
@@ -196,6 +196,38 @@ describe("races with uploads", () => {
     for (const f of obsolete) await deleteMediaFile(testEnv, f);
     expect(await env.AUDIO.head(gone.key)).toBeNull();
     expect(await env.DB.prepare(`SELECT current_media_id FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ current_media_id: m.mediaId });
+  });
+});
+
+describe("uploads racing with expiry", () => {
+  it("no new upload can start on a message that has expired", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    const msg = (await findByUploadToken(env.DB, m.uploadToken))!; // 만료 전에 읽어 둔 상태
+    await setDeleteAt(m.messageId, now - 1);
+    expect(await addPendingMedia(env.DB, msg, { kind: "audio", r2Key: `test/${crypto.randomUUID()}`, sizeBytes: 1 }, now)).toBeNull();
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM media WHERE message_id=?`).bind(m.messageId).first<{ n: number }>();
+    expect(n!.n).toBe(1);
+  });
+
+  it("an upload that finishes after the deadline is dropped, not attached", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    const msg = (await findByUploadToken(env.DB, m.uploadToken))!;
+    const id = (await addPendingMedia(env.DB, msg, { kind: "audio", r2Key: `test/${crypto.randomUUID()}`, sizeBytes: 1 }, now))!;
+    await setDeleteAt(m.messageId, now + 10);
+    const obsolete = await markReady(env.DB, id, 1, now + 20);
+    expect(obsolete.map((x) => x.id)).toEqual([id]);
+    expect(await env.DB.prepare(`SELECT current_media_id FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ current_media_id: m.mediaId });
+  });
+
+  it("files left on an already-deleted message are swept", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    await env.DB.prepare(`UPDATE messages SET deleted_at = ?, status = 'expired' WHERE id = ?`).bind(now - DAY, m.messageId).run();
+    await runRetention(testEnv, now, LIMITS);
+    expect(await env.DB.prepare(`SELECT status FROM media WHERE id=?`).bind(m.mediaId).first()).toEqual({ status: "deleted" });
+    expect(await env.AUDIO.head(m.r2Key)).toBeNull();
   });
 });
 
