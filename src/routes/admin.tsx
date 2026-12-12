@@ -132,7 +132,7 @@ adminPages.get("/cards/batches/:id/print", async (c) => {
   const size = parseLabelSize(c.req.query("w"), c.req.query("h"));
   c.header("Cache-Control", "no-store");
   return c.html(
-    <LabelsPrintPage cards={cards.map((x) => ({ url: cardUrl(c.env.PUBLIC_BASE_URL, x.qr_token), code: x.short_code }))} size={size} />,
+    <LabelsPrintPage cards={cards.map((x) => ({ url: cardUrl(c.env.PUBLIC_BASE_URL, x.qr_token), code: x.short_code }))} size={size} brand={loadConfig(c.env).brandName} />,
   );
 });
 

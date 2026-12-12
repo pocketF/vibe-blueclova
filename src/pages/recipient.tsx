@@ -58,7 +58,7 @@ export function RecipientPage(props: {
       </head>
       <body>
         <main>
-          <div class="brand">BLUECLOVA</div>
+          {props.cfg.brandName && <div class="brand">{props.cfg.brandName}</div>}
           {state !== "ready" ? (
             <div class="box" style="margin-top:28px">
               <div style="font-size:40px">{MESSAGES[state].icon}</div>

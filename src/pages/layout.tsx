@@ -29,12 +29,12 @@ export function Layout(props: { title: string; nav: "orders" | "cards" | "pack" 
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex, nofollow" />
-        <title>{props.title} · blueclova 영상카드 관리</title>
+        <title>{props.title} · 영상카드 관리</title>
         <style dangerouslySetInnerHTML={{ __html: css }} />
       </head>
       <body>
         <header>
-          <strong>blueclova 영상카드</strong>
+          <strong>영상카드 관리</strong>
           <a href="/admin/orders" class={props.nav === "orders" ? "on" : ""}>주문</a>
           <a href="/admin/cards" class={props.nav === "cards" ? "on" : ""}>QR 스티커</a>
           <a href="/admin/pack" class={props.nav === "pack" ? "on" : ""}>포장 스캔</a>

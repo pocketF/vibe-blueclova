@@ -34,7 +34,7 @@ export function PackPage(props: { staff: string }) {
         <meta name="theme-color" content="#18241e" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <link rel="manifest" href="/assets/pack.webmanifest" />
-        <title>포장 스캔 · blueclova</title>
+        <title>포장 스캔 · 영상카드</title>
         <style dangerouslySetInnerHTML={{ __html: css }} />
       </head>
       <body>
