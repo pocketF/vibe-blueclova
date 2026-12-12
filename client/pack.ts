@@ -376,6 +376,7 @@ $("camStart").addEventListener("click", () => {
 $("cancel").addEventListener("click", idle);
 $("replace").addEventListener("click", () => {
   if (pending || !order) return;
+  clearTimeout(resetTimer); // 교체를 고른 동안에는 처음 화면으로 돌아가지 않습니다(취소는 "처음부터")
   replaceFor = order.id;
   show("replace", false);
   prompt("warn", "새 카드 QR을 찍으세요", order ? `${who(order)} · 이전 카드 ${order.cardCode}는 바로 못 쓰게 돼요` : "");
