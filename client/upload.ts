@@ -1,0 +1,342 @@
+/**
+ * 보내는 분 업로드 화면 스크립트. esbuild로 public/assets/upload.js에 묶습니다.
+ * 영상: tus(이어 올리기) → Cloudflare Stream으로 직접. 음성: Worker → R2.
+ */
+import * as tus from "tus-js-client";
+
+interface State {
+  recipientName: string;
+  senderName: string | null;
+  recipientLabel: string | null;
+  text: string | null;
+  hasPin: boolean;
+  consented: boolean;
+  locked: string | null;
+  current: { kind: "video" | "audio"; durationS: number | null } | null;
+  pending: { kind: "video" | "audio"; status: string } | null;
+  limits: { maxSeconds: number; recommendedSeconds: number; maxVideoBytes: number; maxAudioBytes: number };
+}
+
+const token = location.pathname.split("/").filter(Boolean).pop()!;
+const api = `/api/u/${token}`;
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const show = (id: string, on = true) => $(id).classList.toggle("hidden", !on);
+
+let state: State;
+let pollTimer: number | undefined;
+let lastPreviewKey = "";
+
+async function call(path: string, init?: RequestInit): Promise<State> {
+  const res = await fetch(api + path, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+  const body = await res.json().catch(() => ({ error: "잠시 후 다시 시도해 주세요." }));
+  if (!res.ok) throw new Error(body.error ?? "오류가 났어요.");
+  return body as State;
+}
+
+function fmt(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function setError(id: string, msg: string | null) {
+  $(id).textContent = msg ?? "";
+  show(id, !!msg);
+}
+
+// ---------------------------------------------------------------- 1단계
+
+function fillDetails(s: State) {
+  ($("senderName") as HTMLInputElement).value ||= s.senderName ?? "";
+  ($("recipientLabel") as HTMLInputElement).value ||= s.recipientLabel ?? "";
+  ($("text") as HTMLTextAreaElement).value ||= s.text ?? "";
+  const pinOn = $("pinOn") as HTMLInputElement;
+  pinOn.checked = s.hasPin;
+  ($("pin") as HTMLInputElement).placeholder = s.hasPin ? "설정됨 (바꾸려면 새로 입력)" : "숫자 4자리";
+  show("pinBox", s.hasPin);
+  if (s.consented) {
+    document.querySelectorAll<HTMLInputElement>(".consentItem, #consentAll").forEach((c) => (c.checked = true));
+  }
+  $("details-btn").textContent = s.consented ? "이름·메시지 저장" : "다음";
+  updateCounts();
+}
+
+function updateCounts() {
+  document.querySelectorAll<HTMLElement>("[data-count]").forEach((el) => {
+    const input = $(el.dataset.count!) as HTMLInputElement;
+    el.textContent = `${input.value.length}/${input.maxLength}`;
+  });
+}
+
+function wireDetails() {
+  ["senderName", "recipientLabel", "text"].forEach((id) => $(id).addEventListener("input", updateCounts));
+  $("pinOn").addEventListener("change", () => show("pinBox", ($("pinOn") as HTMLInputElement).checked));
+  const all = $("consentAll") as HTMLInputElement;
+  const items = () => [...document.querySelectorAll<HTMLInputElement>(".consentItem")];
+  all.addEventListener("change", () => items().forEach((c) => (c.checked = all.checked)));
+  items().forEach((c) => {
+    c.addEventListener("click", (e) => e.stopPropagation());
+    c.addEventListener("change", () => (all.checked = items().every((x) => x.checked)));
+  });
+
+  $("details").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setError("details-err", null);
+    const pinOn = ($("pinOn") as HTMLInputElement).checked;
+    const pinVal = ($("pin") as HTMLInputElement).value.trim();
+    if (pinOn && pinVal && !/^\d{4}$/.test(pinVal)) return setError("details-err", "비밀번호는 숫자 4자리로 정해 주세요.");
+    if (pinOn && !pinVal && !state.hasPin) return setError("details-err", "비밀번호 숫자 4자리를 입력해 주세요.");
+    const consents = Object.fromEntries(items().map((c) => [c.name.replace("consent_", ""), c.checked]));
+    if (Object.values(consents).some((v) => !v)) return setError("details-err", "필수 동의 항목에 모두 동의해 주세요.");
+    const btn = $("details-btn") as HTMLButtonElement;
+    btn.disabled = true;
+    try {
+      state = await call("/details", {
+        method: "POST",
+        body: JSON.stringify({
+          senderName: ($("senderName") as HTMLInputElement).value,
+          recipientLabel: ($("recipientLabel") as HTMLInputElement).value,
+          text: ($("text") as HTMLTextAreaElement).value,
+          pin: pinOn ? (pinVal || undefined) : "",
+          consents,
+        }),
+      });
+      render();
+      $("step-upload").scrollIntoView({ behavior: "smooth" });
+    } catch (err) {
+      setError("details-err", (err as Error).message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+// ---------------------------------------------------------------- 2단계
+
+function durationOf(file: File, kind: "video" | "audio"): Promise<number | null> {
+  return new Promise((resolve) => {
+    const el = document.createElement(kind);
+    el.preload = "metadata";
+    const url = URL.createObjectURL(file);
+    const done = (v: number | null) => {
+      URL.revokeObjectURL(url);
+      resolve(v);
+    };
+    el.onloadedmetadata = () => done(Number.isFinite(el.duration) ? el.duration : null);
+    el.onerror = () => done(null);
+    setTimeout(() => done(null), 8000);
+    el.src = url;
+  });
+}
+
+function uploading(on: boolean) {
+  show("progress", on);
+  show("choices", !on);
+  show("pickAudio", !on);
+  if (on) setBar(0, "올리는 중…");
+}
+
+function setBar(ratio: number, text: string) {
+  $("barFill").style.width = `${Math.round(ratio * 100)}%`;
+  $("progressText").textContent = text;
+}
+
+async function uploadVideo(file: File) {
+  setError("upload-err", null);
+  const dur = await durationOf(file, "video");
+  const maxSeconds = state.limits.maxSeconds;
+  const maxVideoBytes = state.limits.maxVideoBytes;
+  if (dur !== null && dur > maxSeconds + 1) {
+    return setError("upload-err", `영상이 ${fmt(dur)}이에요. ${Math.floor(maxSeconds / 60)}분 이내로 잘라서 올려 주세요.`);
+  }
+  if (file.size > maxVideoBytes) return setError("upload-err", "파일이 너무 커요(최대 2GB). 화질을 낮춰 다시 찍어 주세요.");
+  uploading(true);
+  await new Promise<void>((resolve) => {
+    const upload = new tus.Upload(file, {
+      endpoint: `${api}/tus`,
+      chunkSize: 50 * 1024 * 1024,
+      retryDelays: [0, 2000, 5000, 10000, 20000, 30000],
+      metadata: { filetype: file.type || "video/mp4" },
+      removeFingerprintOnSuccess: true,
+      onProgress: (sent, total) => setBar(sent / total, `올리는 중… ${Math.round((sent / total) * 100)}%`),
+      onError: (err) => {
+        uploading(false);
+        const body = (err as tus.DetailedError).originalResponse?.getBody?.();
+        let msg = "업로드가 끊겼어요. 같은 파일을 다시 고르면 이어서 올라가요.";
+        try {
+          if (body) msg = JSON.parse(body).error ?? msg;
+        } catch {}
+        setError("upload-err", msg);
+        resolve();
+      },
+      onSuccess: () => {
+        uploading(false);
+        resolve();
+        refresh();
+      },
+    });
+    upload.findPreviousUploads().then((prev) => {
+      if (prev[0]) upload.resumeFromPreviousUpload(prev[0]);
+      upload.start();
+    });
+  });
+}
+
+async function uploadAudio(blob: Blob, seconds: number | null) {
+  setError("upload-err", null);
+  const maxSeconds = state.limits.maxSeconds;
+  const maxAudioBytes = state.limits.maxAudioBytes;
+  if (seconds !== null && seconds > maxSeconds + 1) {
+    return setError("upload-err", `음성이 ${fmt(seconds)}이에요. ${Math.floor(maxSeconds / 60)}분 이내로 올려 주세요.`);
+  }
+  if (blob.size > maxAudioBytes) return setError("upload-err", "음성 파일이 너무 커요(최대 30MB).");
+  uploading(true);
+  const type = (blob.type || "audio/mp4").split(";")[0]!;
+  const xhr = new XMLHttpRequest();
+  xhr.open("PUT", `${api}/audio`);
+  xhr.setRequestHeader("Content-Type", type);
+  if (seconds !== null) xhr.setRequestHeader("X-Duration-Seconds", seconds.toFixed(1));
+  xhr.upload.onprogress = (e) => e.lengthComputable && setBar(e.loaded / e.total, `올리는 중… ${Math.round((e.loaded / e.total) * 100)}%`);
+  xhr.onload = () => {
+    uploading(false);
+    let body: { error?: string } = {};
+    try {
+      body = JSON.parse(xhr.responseText);
+    } catch {}
+    if (xhr.status >= 400) return setError("upload-err", body.error ?? "업로드에 실패했어요. 다시 시도해 주세요.");
+    state = body as unknown as State;
+    render();
+  };
+  xhr.onerror = () => {
+    uploading(false);
+    setError("upload-err", "업로드가 끊겼어요. 다시 시도해 주세요.");
+  };
+  xhr.send(blob);
+}
+
+let recorder: MediaRecorder | null = null;
+async function startRecording() {
+  setError("upload-err", null);
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    return setError("upload-err", "이 브라우저에서는 녹음이 안 돼요. 음성 파일을 올리거나 다른 브라우저(사파리·크롬)로 열어 주세요.");
+  }
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    return setError("upload-err", "마이크 사용을 허용해 주세요.");
+  }
+  const mime = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t));
+  recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  const chunks: Blob[] = [];
+  const started = Date.now();
+  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const timer = window.setInterval(() => {
+    const sec = (Date.now() - started) / 1000;
+    $("recTime").textContent = `${fmt(sec)} / ${fmt(state.limits.maxSeconds)}`;
+    if (sec >= state.limits.maxSeconds) recorder?.stop();
+  }, 250);
+  recorder.onstop = () => {
+    clearInterval(timer);
+    stream.getTracks().forEach((t) => t.stop());
+    show("recorder", false);
+    show("choices", true);
+    const seconds = Math.min((Date.now() - started) / 1000, state.limits.maxSeconds);
+    if (seconds < 1) return;
+    uploadAudio(new Blob(chunks, { type: recorder?.mimeType || mime || "audio/mp4" }), seconds);
+  };
+  show("choices", false);
+  show("recorder", true);
+  recorder.start(1000);
+}
+
+function wireUpload() {
+  const videoFile = $("videoFile") as HTMLInputElement;
+  const audioFile = $("audioFile") as HTMLInputElement;
+  $("pickVideo").addEventListener("click", () => videoFile.click());
+  $("pickAudio").addEventListener("click", (e) => {
+    e.preventDefault();
+    audioFile.click();
+  });
+  videoFile.addEventListener("change", () => {
+    const f = videoFile.files?.[0];
+    videoFile.value = "";
+    if (f) uploadVideo(f);
+  });
+  audioFile.addEventListener("change", async () => {
+    const f = audioFile.files?.[0];
+    audioFile.value = "";
+    if (f) uploadAudio(f, await durationOf(f, "audio"));
+  });
+  $("startRec").addEventListener("click", startRecording);
+  $("stopRec").addEventListener("click", () => recorder?.stop());
+  $("redo").addEventListener("click", () => {
+    show("step-upload", true);
+    $("step-upload").scrollIntoView({ behavior: "smooth" });
+  });
+}
+
+// ---------------------------------------------------------------- 3단계·전체 상태
+
+async function loadPreview() {
+  const key = JSON.stringify(state.current);
+  if (key === lastPreviewKey) return;
+  lastPreviewKey = key;
+  const box = $("preview");
+  box.textContent = "";
+  try {
+    const res = await fetch(`${api}/preview`);
+    if (!res.ok) return;
+    const p = (await res.json()) as { kind: "video"; iframe: string } | { kind: "audio"; src: string };
+    if (p.kind === "video") {
+      const wrap = document.createElement("div");
+      wrap.className = "player";
+      const f = document.createElement("iframe");
+      f.src = p.iframe;
+      f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+      f.setAttribute("allowfullscreen", "");
+      wrap.append(f);
+      box.append(wrap);
+    } else {
+      const a = document.createElement("audio");
+      a.controls = true;
+      a.src = p.src;
+      box.append(a);
+    }
+  } catch {}
+}
+
+function render() {
+  const s = state;
+  if (s.locked) {
+    $("locked-text").textContent = s.locked;
+    show("locked", true);
+    show("step-details", false);
+    show("step-upload", false);
+    show("redo-box", false);
+  } else {
+    fillDetails(s);
+  }
+  const canUpload = !s.locked && s.consented;
+  const processing = s.pending && !s.current;
+  show("step-upload", canUpload && !s.current && !s.pending);
+  show("step-done", !!s.current || !!s.pending);
+  show("processing", !!processing || (!!s.pending && s.pending.kind === "video"));
+  show("done-msg", !!s.current && !s.pending);
+  show("redo-box", canUpload && !!s.current && !s.pending);
+  if (s.current) loadPreview();
+  clearTimeout(pollTimer);
+  if (s.pending) pollTimer = window.setTimeout(refresh, 5000);
+}
+
+async function refresh() {
+  try {
+    state = await call("");
+    render();
+  } catch (err) {
+    setError("upload-err", (err as Error).message);
+  }
+}
+
+wireDetails();
+wireUpload();
+refresh();

@@ -1,0 +1,184 @@
+import type { ServiceConfig } from "../config";
+import { consentItems } from "../consent";
+import { LIMITS } from "../db/messages";
+
+const css = `
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#22302a;background:#f7f5f0;font-size:16px;line-height:1.55}
+main{max-width:520px;margin:0 auto;padding:20px 16px 48px}
+.brand{font-size:13px;letter-spacing:.08em;color:#5b7a68;font-weight:700}
+h1{font-size:22px;margin:6px 0 4px;line-height:1.35}p.lead{margin:0 0 20px;color:#5f6b64}
+.card{background:#fff;border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.card h2{font-size:17px;margin:0 0 12px}.step{display:inline-block;width:22px;height:22px;border-radius:50%;background:#2f5d48;color:#fff;font-size:13px;text-align:center;line-height:22px;margin-right:6px}
+label.f{display:block;font-size:14px;color:#56625b;margin:12px 0 4px}
+input[type=text],input[type=tel],textarea{width:100%;border:1px solid #d5dad5;border-radius:10px;padding:12px;font:inherit;background:#fff}
+textarea{min-height:72px;resize:vertical}
+.count{float:right;font-size:12px;color:#99a39d}
+.consent{border:1px solid #e4e7e3;border-radius:10px;padding:10px 12px;margin-top:8px;font-size:14px}
+.consent summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:flex-start}.consent summary::-webkit-details-marker{display:none}
+.consent p{margin:8px 0 0 28px;color:#66716a;font-size:13px}
+.consent input{width:20px;height:20px;flex:none;margin-top:1px}
+.all{font-weight:700;display:flex;gap:8px;align-items:center;margin-top:12px}.all input{width:20px;height:20px}
+.pin{display:flex;gap:8px;align-items:center;margin-top:14px;font-size:15px}.pin input[type=checkbox]{width:20px;height:20px}
+button{font:inherit;border:0;border-radius:12px;padding:14px;width:100%;font-weight:700;cursor:pointer}
+.primary{background:#2f5d48;color:#fff}.primary:disabled{opacity:.45}.ghost{background:#eef1ed;color:#2f5d48}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}.choices button{padding:18px 8px;line-height:1.3}
+.choices small{display:block;font-weight:400;font-size:12px;opacity:.8;margin-top:4px}
+.bar{height:10px;background:#e8ece8;border-radius:99px;overflow:hidden;margin:12px 0 6px}.bar i{display:block;height:100%;background:#2f5d48;width:0;transition:width .3s}
+.err{background:#fdecec;color:#9b2c2c;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:14px}
+.ok{background:#e7f4ec;color:#1f5f3a;border-radius:10px;padding:12px;font-size:15px}
+.muted{color:#7d8781;font-size:13px}.hidden{display:none!important}
+.player{position:relative;padding-top:56.25%;border-radius:12px;overflow:hidden;background:#000;margin-top:10px}.player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+audio{width:100%;margin-top:10px}
+.rec{font-size:28px;font-weight:700;text-align:center;margin:10px 0;font-variant-numeric:tabular-nums}.dot{display:inline-block;width:12px;height:12px;border-radius:50%;background:#d33;margin-right:8px;animation:b 1s infinite}@keyframes b{50%{opacity:.2}}
+`;
+
+export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; notFound?: boolean }) {
+  const { cfg } = props;
+  const recMin = Math.round(cfg.videoRecommendedSeconds / 60);
+  const maxMin = Math.round(cfg.videoMaxSeconds / 60);
+  return (
+    <html lang="ko">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="robots" content="noindex, nofollow" />
+        <meta name="referrer" content="no-referrer" />
+        <title>꽃과 함께 보낼 영상·음성 메시지 · blueclova</title>
+        <style dangerouslySetInnerHTML={{ __html: css }} />
+      </head>
+      <body>
+        <main>
+          <div class="brand">BLUECLOVA</div>
+          {props.notFound ? (
+            <>
+              <h1>링크를 확인해 주세요</h1>
+              <p class="lead">주소가 올바르지 않거나 새 링크로 바뀌었습니다. 받은 문자의 링크를 다시 열어 주세요. 계속 안 되면 매장으로 문의해 주세요.</p>
+            </>
+          ) : (
+            <>
+              <h1>{props.recipientName}님께 보낼 메시지</h1>
+              <p class="lead">
+                꽃과 함께 도착하는 카드의 QR을 찍으면 받는 분이 바로 보실 수 있어요. 영상은 {recMin}분 이내를 권해요(최대 {maxMin}분).
+              </p>
+
+              <div id="locked" class="card hidden">
+                <div class="ok" id="locked-text"></div>
+              </div>
+
+              <section class="card" id="step-details">
+                <h2>
+                  <span class="step">1</span>누가 보내나요?
+                </h2>
+                <form id="details">
+                  <label class="f" for="senderName">
+                    보내는 분 이름 <span class="count" data-count="senderName"></span>
+                  </label>
+                  <input type="text" id="senderName" name="senderName" maxlength={LIMITS.senderName} required placeholder="예: 막내딸 지은" autocomplete="name" />
+                  <label class="f" for="recipientLabel">
+                    받는 분을 뭐라고 부를까요? (선택) <span class="count" data-count="recipientLabel"></span>
+                  </label>
+                  <input type="text" id="recipientLabel" name="recipientLabel" maxlength={LIMITS.recipientLabel} placeholder="예: 사랑하는 엄마" />
+                  <label class="f" for="text">
+                    한 줄 메시지 (선택) <span class="count" data-count="text"></span>
+                  </label>
+                  <textarea id="text" name="text" maxlength={LIMITS.text} placeholder="예: 생일 축하해요. 늘 고마워요."></textarea>
+
+                  <label class="pin">
+                    <input type="checkbox" id="pinOn" /> 비밀번호로 잠그기 (선택)
+                  </label>
+                  <div id="pinBox" class="hidden">
+                    <input type="tel" id="pin" inputmode="numeric" pattern="\d{4}" maxlength={4} placeholder="숫자 4자리" autocomplete="off" />
+                    <div class="muted">받는 분께 비밀번호를 따로 알려 주셔야 해요.</div>
+                  </div>
+
+                  <label class="all">
+                    <input type="checkbox" id="consentAll" /> 아래 내용에 모두 동의합니다
+                  </label>
+                  {consentItems(cfg).map((item) => (
+                    <details class="consent">
+                      <summary>
+                        <input type="checkbox" name={`consent_${item.id}`} class="consentItem" />
+                        <span>{item.title}</span>
+                      </summary>
+                      <p>{item.body}</p>
+                    </details>
+                  ))}
+                  <div id="details-err" class="err hidden"></div>
+                  <div style="margin-top:16px">
+                    <button class="primary" type="submit" id="details-btn">
+                      다음
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section class="card hidden" id="step-upload">
+                <h2>
+                  <span class="step">2</span>영상이나 음성을 올려 주세요
+                </h2>
+                <div class="choices" id="choices">
+                  <button class="primary" type="button" id="pickVideo">
+                    🎥 영상 올리기<small>촬영하거나 앨범에서 선택</small>
+                  </button>
+                  <button class="ghost" type="button" id="startRec">
+                    🎙️ 음성 녹음<small>지금 바로 녹음</small>
+                  </button>
+                </div>
+                <div style="margin-top:10px;text-align:center">
+                  <a href="#" id="pickAudio" class="muted">음성 파일 올리기</a>
+                </div>
+                <input type="file" id="videoFile" accept="video/*" class="hidden" />
+                <input type="file" id="audioFile" accept="audio/*" class="hidden" />
+
+                <div id="recorder" class="hidden">
+                  <div class="rec">
+                    <span class="dot"></span>
+                    <span id="recTime">0:00</span>
+                  </div>
+                  <button class="primary" type="button" id="stopRec">
+                    녹음 끝내기
+                  </button>
+                </div>
+
+                <div id="progress" class="hidden">
+                  <div class="bar">
+                    <i id="barFill"></i>
+                  </div>
+                  <div class="muted" id="progressText">올리는 중…</div>
+                  <div class="muted">화면을 닫지 말아 주세요. 끊기면 같은 파일을 다시 고르면 이어서 올라가요.</div>
+                </div>
+                <div id="upload-err" class="err hidden"></div>
+              </section>
+
+              <section class="card hidden" id="step-done">
+                <h2>
+                  <span class="step">3</span>미리보기
+                </h2>
+                <div id="processing" class="hidden">
+                  <div class="muted">영상을 정리하고 있어요. 보통 1~2분 걸려요. 이 화면을 닫으셔도 괜찮아요.</div>
+                  <div class="bar">
+                    <i style="width:60%"></i>
+                  </div>
+                </div>
+                <div id="preview"></div>
+                <div id="done-msg" class="ok hidden" style="margin-top:12px">
+                  메시지가 준비됐어요. 받는 분이 카드의 QR을 찍으면 바로 보실 수 있어요. 받는 분이 열어 보기 전까지는 언제든 다시 올릴 수 있어요.
+                </div>
+                <div style="margin-top:12px" id="redo-box">
+                  <button class="ghost" type="button" id="redo">
+                    다시 올리기
+                  </button>
+                </div>
+              </section>
+              <p class="muted" style="text-align:center">
+                받는 분이 처음 재생한 날부터 {cfg.retentionAfterFirstViewDays}일 뒤 자동으로 삭제돼요.
+              </p>
+            </>
+          )}
+        </main>
+        {!props.notFound && <script src="/assets/upload.js" defer></script>}
+      </body>
+    </html>
+  );
+}

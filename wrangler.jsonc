@@ -8,6 +8,10 @@
   "compatibility_date": "2026-08-01",
   "compatibility_flags": ["nodejs_compat"],
   "observability": { "enabled": true },
+  // 업로드 화면 스크립트(client/) 빌드 결과를 정적 파일로 제공합니다.
+  "build": { "command": "npm run build" },
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "r2_buckets": [{ "binding": "AUDIO", "bucket_name": "blueclova-message-audio" }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -20,6 +24,11 @@
   "vars": {
     "ENVIRONMENT": "production",
     "PUBLIC_BASE_URL": "https://msg.blueclova.com",
+    // Cloudflare 계정 ID, Stream 고객 코드. 배포 전에 대표님 계정 값으로 채웁니다.
+    // 비밀 값(STREAM_API_TOKEN, STREAM_SIGNING_KEY_ID, STREAM_SIGNING_JWK,
+    // STREAM_WEBHOOK_SECRET, MEDIA_URL_SECRET, DATA_KEY)은 `wrangler secret put`으로만.
+    "CF_ACCOUNT_ID": "",
+    "STREAM_CUSTOMER_CODE": "",
     // Cloudflare Access(관리자·직원 로그인). 배포 시 대표님 계정 값으로 채웁니다.
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": "",

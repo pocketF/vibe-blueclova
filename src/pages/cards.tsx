@@ -12,8 +12,8 @@ export function CardsPage(props: { staff: string; batches: BatchRow[]; message?:
       <section>
         <h2>새 스티커 묶음 만들기</h2>
         <p class="muted">
-          장마다 추측할 수 없는 QR 주소와 8자리 코드가 만들어집니다. 만든 뒤 "라벨 파일"을 내려받아 라벨 프린터 프로그램에서
-          "QR주소" 열을 QR 코드로, "코드" 열을 글자로 지정해 인쇄하세요. 이 스티커는 포장할 때 주문에 연결되기 전까지 아무 내용도 열리지
+          장마다 추측할 수 없는 QR 주소와 8자리 코드가 만들어집니다. 만든 뒤 "인쇄하기"를 누르면 라벨 1장이 1페이지인 인쇄 화면이
+          열리고, 브라우저 인쇄로 Xprinter에 바로 뽑습니다. 라벨 프로그램(BarTender 등)을 쓰시면 CSV를 받아 "QR주소" 열을 QR로 지정하세요. 이 스티커는 포장할 때 주문에 연결되기 전까지 아무 내용도 열리지
           않습니다.
         </p>
         <form method="post" action="/admin/cards/batches" class="row">
@@ -56,14 +56,17 @@ export function CardsPage(props: { staff: string; batches: BatchRow[]; message?:
                   <td>{b.linked ?? 0}</td>
                   <td>{b.void ?? 0}</td>
                   <td>
-                    <a href={`/admin/cards/batches/${b.id}/labels.csv`}>라벨 파일(CSV)</a>
+                    <a href={`/admin/cards/batches/${b.id}/print`} target="_blank">
+                      <strong>인쇄하기</strong>
+                    </a>{" "}
+                    · <a href={`/admin/cards/batches/${b.id}/labels.csv`}>CSV</a>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-        <p class="muted">라벨 파일에는 아직 주문에 연결되지 않은 카드만 들어갑니다. 인쇄가 중간에 끊겼다면 다시 내려받아도 됩니다.</p>
+        <p class="muted">인쇄 화면과 CSV에는 아직 주문에 연결되지 않은 카드만 들어갑니다. 인쇄가 중간에 끊겼다면 다시 내려받아도 됩니다.</p>
       </section>
 
       <section>

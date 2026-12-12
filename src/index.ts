@@ -2,8 +2,11 @@ import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { requireStaff } from "./auth/access";
 import { loadConfig } from "./config";
+import { StreamConfigError } from "./stream/client";
 import type { AppBindings } from "./env";
 import { adminPages } from "./routes/admin";
+import { mediaFiles, senderApi, senderPages } from "./routes/sender";
+import { webhooks } from "./routes/webhooks";
 
 const app = new Hono<AppBindings>();
 
@@ -41,10 +44,15 @@ admin.get("/me", (c) => {
 
 app.route("/api/admin", admin);
 app.route("/admin", adminPages);
+app.route("/u", senderPages);
+app.route("/api/u", senderApi);
+app.route("/media", mediaFiles);
+app.route("/api/webhooks", webhooks);
 
 app.notFound((c) => c.json({ error: "찾을 수 없습니다." }, 404));
 app.onError((err, c) => {
   console.error(err);
+  if (err instanceof StreamConfigError) return c.json({ error: "아직 준비 중인 기능입니다. 잠시 후 다시 시도해 주세요." }, 503);
   return c.json({ error: "일시적인 오류입니다. 잠시 후 다시 시도해 주세요." }, 500);
 });
 

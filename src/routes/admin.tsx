@@ -2,7 +2,8 @@ import { Hono, type Context } from "hono";
 import { requireStaff } from "../auth/access";
 import { sameOriginWrites } from "../auth/origin";
 import { loadConfig } from "../config";
-import { createBatch, exportBatchCsv, listBatches, MAX_BATCH, voidCardByShortCode } from "../db/cards";
+import { cardUrl, createBatch, exportBatchCsv, listBatches, MAX_BATCH, unusedCards, voidCardByShortCode } from "../db/cards";
+import { LabelsPrintPage, parseLabelSize } from "../pages/labels";
 import { createOrder, importOrders, importTracking, listOrders, reissueUploadToken } from "../db/orders";
 
 import type { AppBindings } from "../env";
@@ -119,6 +120,16 @@ adminPages.get("/cards/batches/:id/labels.csv", async (c) => {
     "Content-Disposition": `attachment; filename="blueclova-qr-labels-${kstDate()}.csv"`,
     "Cache-Control": "no-store",
   });
+});
+
+adminPages.get("/cards/batches/:id/print", async (c) => {
+  const cards = await unusedCards(c.env.DB, c.req.param("id"));
+  if (cards === null) return c.text("없는 묶음입니다.", 404);
+  const size = parseLabelSize(c.req.query("w"), c.req.query("h"));
+  c.header("Cache-Control", "no-store");
+  return c.html(
+    <LabelsPrintPage cards={cards.map((x) => ({ url: cardUrl(c.env.PUBLIC_BASE_URL, x.qr_token), code: x.short_code }))} size={size} />,
+  );
 });
 
 adminPages.post("/cards/void", async (c) => {
