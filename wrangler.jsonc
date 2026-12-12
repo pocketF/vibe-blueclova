@@ -43,9 +43,14 @@
     // 아직 미정: 옵션 판매가, 미업로드 주문 처리(refund | credit | none | undecided)
     "OPTION_PRICE_KRW": "",
     "NO_UPLOAD_POLICY": "undecided",
-    // 문자 머리말에 쓰는 매장 이름, 문자 발송 업체(none = 보내지 않음. 업체를 정하면 추가합니다)
+    // 문자 머리말에 쓰는 매장 이름, 문자 발송 업체(none = 보내지 않음, cafe24 = 카페24 문자)
     "BRAND_NAME": "블루클로바",
-    "SMS_PROVIDER": "none"
+    "SMS_PROVIDER": "none",
+    // 카페24 앱(개발자센터) 값. Client Secret은 `wrangler secret put CAFE24_CLIENT_SECRET`으로만.
+    // 발신번호의 번호(sender_no)는 관리자 화면 "카페24 연결"에서 확인해 넣습니다.
+    "CAFE24_MALL_ID": "",
+    "CAFE24_CLIENT_ID": "",
+    "CAFE24_SMS_SENDER_NO": ""
   },
   // 보관기간 정리: 매시 정각(UTC). 삭제 안내 문자, 기한 지난 메시지 삭제, 남은 파일 청소
   "triggers": { "crons": ["0 * * * *"] }

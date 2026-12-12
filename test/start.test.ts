@@ -54,7 +54,10 @@ describe("고정 링크 /start", () => {
     expect(loc).toMatch(/^\/u\/s1\./);
     const page = await req(loc);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("김받는님께 보낼 메시지");
+    const html = await page.text();
+    expect(html).toContain("김받는님께 보낼 메시지");
+    // 삭제 안내 문자의 링크가 이 화면으로 오므로 저장 버튼이 있어야 합니다.
+    expect(html).toContain('id="download"');
     const token = loc.split("/").pop()!;
     const api = await req(`/api/u/${token}`);
     expect(api.status).toBe(200);

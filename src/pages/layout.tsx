@@ -22,7 +22,7 @@ button.secondary{background:#e7ebe8;color:#24493a}button.small{padding:6px 10px;
 .link{word-break:break-all;font-size:13px}
 `;
 
-export function Layout(props: { title: string; nav: "orders" | "cards" | "pack"; staff: string; children: Child }) {
+export function Layout(props: { title: string; nav: "orders" | "cards" | "pack" | "cafe24"; staff: string; children: Child }) {
   return (
     <html lang="ko">
       <head>
@@ -38,6 +38,7 @@ export function Layout(props: { title: string; nav: "orders" | "cards" | "pack";
           <a href="/admin/orders" class={props.nav === "orders" ? "on" : ""}>주문</a>
           <a href="/admin/cards" class={props.nav === "cards" ? "on" : ""}>QR 스티커</a>
           <a href="/admin/pack" class={props.nav === "pack" ? "on" : ""}>포장 스캔</a>
+          <a href="/admin/cafe24" class={props.nav === "cafe24" ? "on" : ""}>카페24 연결</a>
           <span class="me">{props.staff}</span>
         </header>
         <main>{props.children}</main>
