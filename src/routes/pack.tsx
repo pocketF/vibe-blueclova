@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { loadConfig } from "../config";
-import { linkCard, lookupTracking, packList } from "../db/pack";
+import { linkCard, lookupTracking, packList, parseCardInput } from "../db/pack";
 import type { AppBindings } from "../env";
 import { trackingTail } from "../lib/scan";
 import { kstDate, normalizeDate } from "../lib/time";
@@ -13,12 +13,16 @@ packPage.get("/", (c) => {
   return c.html(<PackPage staff={c.get("staff").email} />);
 });
 
-/** /api/admin/pack (스캔 화면이 부르는 API) */
-export const packApi = new Hono<AppBindings>();
+/**
+ * 스캔 화면이 부르는 API. 관리 화면은 /api/admin/pack(전체 주문),
+ * 시험 사이트의 시범 포장 화면은 /api/demo/pack(scope: 시범 주문·시범 카드만)에 붙습니다.
+ */
+export function makePackApi(scope: { createdBy?: string } = {}) {
+const packApi = new Hono<AppBindings>();
 
 packApi.get("/list", async (c) => {
   const date = normalizeDate(c.req.query("date") ?? "") ?? kstDate();
-  const rows = await packList(c.env.DB, date);
+  const rows = await packList(c.env.DB, date, scope);
   return c.json({
     date,
     total: rows.length,
@@ -35,7 +39,7 @@ packApi.get("/list", async (c) => {
 
 packApi.post("/lookup", async (c) => {
   const body = await c.req.json<{ tracking?: unknown }>().catch(() => ({}) as { tracking?: unknown });
-  const r = await lookupTracking(c.env.DB, typeof body.tracking === "string" ? body.tracking : "");
+  const r = await lookupTracking(c.env.DB, typeof body.tracking === "string" ? body.tracking : "", scope);
   if (!r.ok) return c.json(r, r.code === "not_video" ? 404 : 400);
   const o = r.order;
   return c.json({
@@ -54,6 +58,9 @@ packApi.post("/lookup", async (c) => {
 packApi.post("/link", async (c) => {
   const body = await c.req.json<{ orderId?: unknown; card?: unknown; replace?: unknown }>().catch(() => ({}) as Record<string, unknown>);
   if (typeof body.orderId !== "string" || typeof body.card !== "string") return c.json({ ok: false, code: "bad_input", error: "잘못된 요청입니다." }, 400);
+  if (scope.createdBy && !(await inScope(c.env.DB, body.orderId, body.card, scope.createdBy))) {
+    return c.json({ ok: false, code: "unknown_card", error: "시범 주문과 시범 카드끼리만 연결할 수 있어요." }, 409);
+  }
   const r = await linkCard(
     c.env.DB,
     { orderId: body.orderId, card: body.card, replace: body.replace === true },
@@ -61,3 +68,22 @@ packApi.post("/link", async (c) => {
   );
   return c.json(r, r.ok ? 200 : 409);
 });
+return packApi;
+}
+
+export const packApi = makePackApi();
+
+/** 범위 제한(시범 포장): 주문과 카드(묶음)가 모두 같은 생성자일 때만 */
+async function inScope(db: D1Database, orderId: string, card: string, createdBy: string): Promise<boolean> {
+  const order = await db.prepare(`SELECT 1 FROM orders WHERE id = ? AND created_by = ?`).bind(orderId, createdBy).first();
+  if (!order) return false;
+  const parsed = parseCardInput(card);
+  if (!parsed) return true; // 형식 오류는 linkCard가 알맞은 문구로 돌려줍니다.
+  const row = await db
+    .prepare(
+      `SELECT b.created_by FROM cards c JOIN card_batches b ON b.id = c.batch_id WHERE ${parsed.qrToken ? "c.qr_token" : "c.short_code"} = ?`,
+    )
+    .bind(parsed.qrToken ?? parsed.shortCode)
+    .first<{ created_by: string }>();
+  return !row || row.created_by === createdBy;
+}

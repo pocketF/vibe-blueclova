@@ -45,7 +45,7 @@ export function DemoFormPage(props: { cfg: ServiceConfig; error?: string }) {
     <Shell cfg={props.cfg}>
       <h1>시범 주문 만들기</h1>
       <p class="lead">
-        직원 화면 없이 손님 흐름을 시험하는 곳이에요. 휴대폰 번호를 넣으면 시범 주문 1건과 QR 카드 1장이 만들어지고, 포장까지 끝난 상태가 돼요.
+        직원 화면 없이 손님 흐름을 시험하는 곳이에요. 휴대폰 번호를 넣으면 시범 주문 1건과 시험용 송장, QR 카드 1장이 만들어져요. 보내는 분, 포장 직원, 받는 분 세 역할을 차례로 해 볼 수 있어요.
       </p>
       <form class="card" method="post" action="/demo">
         {props.error && (
@@ -68,7 +68,19 @@ export function DemoFormPage(props: { cfg: ServiceConfig; error?: string }) {
   );
 }
 
-export function DemoResultPage(props: { cfg: ServiceConfig; orderNo: string; startUrl: string; qrUrl: string; qrSvg: string }) {
+export function DemoResultPage(props: {
+  cfg: ServiceConfig;
+  orderNo: string;
+  startUrl: string;
+  startQrSvg: string;
+  packUrl: string;
+  packQrSvg: string;
+  trackingNo: string;
+  trackingQrSvg: string;
+  cardCode: string;
+  qrUrl: string;
+  qrSvg: string;
+}) {
   return (
     <Shell cfg={props.cfg}>
       <h1>시범 주문이 만들어졌어요</h1>
@@ -77,22 +89,49 @@ export function DemoResultPage(props: { cfg: ServiceConfig; orderNo: string; sta
         <div class="big" id="orderNo">
           {props.orderNo}
         </div>
-        <p class="muted">이 화면을 캡처해 두세요. 다시 볼 수 없어요.</p>
+        <p class="muted">
+          이 화면은 다시 열 수 없으니 시험이 끝날 때까지 닫지 마세요. 컴퓨터에 이 화면을 띄워 두고 휴대폰으로 QR을 찍으며 1→2→3 순서로 해 보세요. 휴대폰 하나로 할 때는 각 단계의 버튼을 누르면 돼요.
+        </p>
       </div>
+
       <div class="card">
-        <h2>1. 보내는 분처럼 영상 올리기</h2>
+        <h2>1. 보내는 분: 영상 올리기</h2>
         <ol>
-          <li>아래 버튼을 누르면 손님이 알림톡 링크로 들어오는 화면이 열려요.</li>
+          <li>휴대폰 카메라로 아래 QR을 찍으면 손님이 알림톡 링크로 들어오는 화면이 열려요.</li>
           <li>방금 넣은 휴대폰 번호를 입력하고 영상이나 음성을 올려 주세요.</li>
         </ol>
+        <div class="qr" dangerouslySetInnerHTML={{ __html: props.startQrSvg }} />
         <a class="btn" id="startLink" href={props.startUrl}>
           보내는 분 화면 열기
         </a>
       </div>
+
       <div class="card">
-        <h2>2. 받는 분처럼 QR 찍기</h2>
-        <p class="muted">올리기가 끝난 뒤, 다른 휴대폰 카메라로 이 QR을 찍어 보세요(꽃에 붙는 스티커와 같은 QR이에요). 휴대폰이 하나면 아래 링크를 눌러도 돼요.</p>
-        <div class="qr" dangerouslySetInnerHTML={{ __html: props.qrSvg }} />
+        <h2>2. 직원: 포장 스캔 (송장 → 카드)</h2>
+        <ol>
+          <li>휴대폰으로 아래 QR을 찍어 시범 포장 화면을 열고 "카메라 켜기"를 눌러요.</li>
+          <li>
+            먼저 <b>송장</b> QR을 찍고, 이어서 <b>카드</b> QR을 찍으면 연결돼요.
+          </li>
+        </ol>
+        <div class="qr" dangerouslySetInnerHTML={{ __html: props.packQrSvg }} />
+        <a class="btn" id="packLink" href={props.packUrl}>
+          시범 포장 화면 열기
+        </a>
+        <h2 style="margin-top:18px">송장 (시험용)</h2>
+        <p class="muted">송장번호 {props.trackingNo}</p>
+        <div class="qr" id="trackingQr" dangerouslySetInnerHTML={{ __html: props.trackingQrSvg }} />
+      </div>
+
+      <div class="card">
+        <h2>카드 스티커 QR</h2>
+        <p class="muted">2번에서 송장 다음에 이 QR을 찍어요. 꽃에 붙는 스티커와 같은 QR이에요 (코드 {props.cardCode}).</p>
+        <div class="qr" id="cardQr" dangerouslySetInnerHTML={{ __html: props.qrSvg }} />
+      </div>
+
+      <div class="card">
+        <h2>3. 받는 분: QR 찍어 영상 보기</h2>
+        <p class="muted">포장 연결이 끝나면, 휴대폰 카메라로 바로 위 카드 QR을 찍어 보세요. 영상이 재생되고 저장도 할 수 있어요.</p>
         <a class="btn" id="qrLink" href={props.qrUrl}>
           받는 분 화면 열기
         </a>

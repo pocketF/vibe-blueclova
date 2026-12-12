@@ -24,7 +24,8 @@ h2{font-size:14px;color:#9fb8aa;margin:16px 14px 4px;font-weight:600}
 .manual{margin:0 12px;display:flex;gap:8px}.manual input{flex:2;font-size:18px;padding:12px;border-radius:12px;border:0;text-transform:uppercase}
 `;
 
-export function PackPage(props: { staff: string }) {
+/** api·backHref: 시험 사이트의 /demo/pack은 로그인 없는 시범용 API를 씁니다. */
+export function PackPage(props: { staff: string; api?: string; backHref?: string; backLabel?: string }) {
   return (
     <html lang="ko">
       <head>
@@ -39,7 +40,7 @@ export function PackPage(props: { staff: string }) {
       </head>
       <body>
         <header>
-          <a href="/admin/orders">← 관리</a>
+          <a href={props.backHref ?? "/admin/orders"}>← {props.backLabel ?? "관리"}</a>
           <strong>포장 스캔</strong>
           <span class="count">
             <small id="date"></small>
@@ -82,7 +83,7 @@ export function PackPage(props: { staff: string }) {
 
         <h2 id="listTitle">오늘 영상카드</h2>
         <ul id="list"></ul>
-        <script src="/assets/pack.js" defer data-staff={props.staff}></script>
+        <script src="/assets/pack.js" defer data-staff={props.staff} data-api={props.api ?? "/api/admin/pack"}></script>
       </body>
     </html>
   );

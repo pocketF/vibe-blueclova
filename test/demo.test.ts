@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import app from "../src/index";
 import type { Env } from "../src/env";
 import { DEMO_ACTOR, DEMO_DAILY_LIMIT } from "../src/routes/demo";
+import { createOrder } from "../src/db/orders";
+import { createBatch } from "../src/db/cards";
+import { kstDate } from "../src/lib/time";
 
 const BASE = "https://msg.test";
 const onEnv = { ...env, DEMO_ORDERS: "on", PUBLIC_BASE_URL: BASE } as Env;
@@ -33,7 +36,7 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect((await post({ phone: "010-1234-5678" }, null)).status).toBe(403);
   });
 
-  it("주문 + 연결된 카드를 만들고, 그 주문번호·번호로 /start 업로드와 QR 화면이 열립니다", async () => {
+  it("시범 주문(송장 포함)과 카드를 만들고, 업로드 → 시범 포장 연결 → QR 재생 순서가 됩니다", async () => {
     const form = await req("/demo");
     expect(form.status).toBe(200);
     expect(await form.text()).toContain("시범 주문 만들기");
@@ -44,22 +47,19 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     const html = await res.text();
     const orderNo = html.match(/id="orderNo">([^<]+)</)![1]!;
     expect(orderNo).toMatch(/^TEST-\d{8}-\d{6}$/);
-    expect(html).toContain(`/start?order=${orderNo}`);
+    expect(html).toContain(`${BASE}/start?order=${orderNo}`);
+    expect(html).toContain(`${BASE}/demo/pack`);
     const qrUrl = html.match(/id="qrLink" href="([^"]+)"/)![1]!;
     expect(qrUrl).toMatch(new RegExp(`^${BASE}/c/[A-Za-z0-9_-]{22}$`));
-    expect(html).toContain("<svg");
+    const tracking = html.match(/송장번호 (\d{3}-\d{4}-\d{4})/)![1]!;
 
-    // 카드는 연결(포장 완료) 상태이고 삭제 기한이 잡혀 있습니다.
-    const row = await env.DB.prepare(
-      `SELECT o.shipped_at, m.delete_at, c.status FROM orders o JOIN messages m ON m.order_id = o.id JOIN cards c ON c.order_id = o.id WHERE o.order_no = ?`,
-    )
+    const row = await env.DB.prepare(`SELECT o.id, o.tracking_no, o.ship_date, o.shipped_at FROM orders o WHERE o.order_no = ?`)
       .bind(orderNo)
-      .first<{ shipped_at: number | null; delete_at: number | null; status: string }>();
-    expect(row!.status).toBe("linked");
-    expect(row!.shipped_at).not.toBeNull();
-    expect(row!.delete_at).not.toBeNull();
+      .first<{ id: string; tracking_no: string; ship_date: string; shipped_at: number | null }>();
+    expect(row!.tracking_no).toBe(tracking.replace(/-/g, ""));
+    expect(row!.shipped_at).toBeNull(); // 포장 전
 
-    // 손님처럼 고정 링크에서 확인하면 업로드 화면으로 갑니다.
+    // 1) 보내는 분: 고정 링크에서 확인하면 업로드 화면
     const start = await req("/start", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "10.9.9.9" },
@@ -68,12 +68,52 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     });
     expect(start.status).toBe(303);
     const upload = await req(start.headers.get("Location")!);
-    expect(upload.status).toBe(200);
     expect(await upload.text()).toContain("엄마님께 보낼 메시지");
 
-    // 받는 분 QR 주소도 열립니다(아직 올린 영상이 없을 때의 화면).
-    const qr = await req(new URL(qrUrl).pathname);
-    expect(qr.status).toBe(200);
+    // 2) 시범 포장: 화면은 시범 API를 쓰고, 목록·송장 조회·카드 연결이 됩니다.
+    const packPage = await req("/demo/pack");
+    expect(packPage.status).toBe(200);
+    expect(await packPage.text()).toContain('data-api="/api/demo/pack"');
+    const list = (await (await req("/api/demo/pack/list")).json()) as { orders: { id: string }[] };
+    expect(list.orders.map((o) => o.id)).toContain(row!.id);
+    const look = await req("/api/demo/pack/lookup", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ tracking }) });
+    expect(look.status).toBe(200);
+    const link = await req("/api/demo/pack/link", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ orderId: row!.id, card: qrUrl }) });
+    expect(link.status).toBe(200);
+    const after = await env.DB.prepare(`SELECT o.shipped_at, c.status FROM orders o JOIN cards c ON c.order_id = o.id WHERE o.id = ?`).bind(row!.id).first<{ shipped_at: number; status: string }>();
+    expect(after!.status).toBe("linked");
+    expect(after!.shipped_at).not.toBeNull();
+
+    // 3) 받는 분 QR 화면이 열립니다.
+    expect((await req(new URL(qrUrl).pathname)).status).toBe(200);
+  });
+
+  it("시범 포장 API는 시범 주문·시범 카드만 다루고, 꺼져 있으면 404입니다", async () => {
+    const real = await createOrder(env.DB, { orderNo: "REAL-0001", recipientName: "실제", buyerPhone: "010-5555-6666", shipDate: kstDate(), trackingNo: "95300001111" }, { staff: "staff@shop", dataKey: env.DATA_KEY });
+    if (!real.ok) throw new Error(real.error);
+    const batch = await createBatch(env.DB, 1, { staff: "staff@shop" });
+    const realCard = (await env.DB.prepare(`SELECT qr_token FROM cards WHERE batch_id = ?`).bind(batch).first<{ qr_token: string }>())!.qr_token;
+
+    const list = (await (await req("/api/demo/pack/list")).json()) as { orders: { id: string }[] };
+    expect(list.orders.map((o) => o.id)).not.toContain(real.orderId);
+    const look = await req("/api/demo/pack/lookup", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ tracking: "95300001111" }) });
+    expect(look.status).toBe(404);
+    const linkReal = await req("/api/demo/pack/link", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ orderId: real.orderId, card: realCard }) });
+    expect(linkReal.status).toBe(409);
+
+    // 시범 주문에 실제 카드도 못 붙입니다.
+    const res = await post({ phone: "010-1234-5678" });
+    const orderNo = (await res.text()).match(/id="orderNo">([^<]+)</)![1]!;
+    const demo = await env.DB.prepare(`SELECT id FROM orders WHERE order_no = ?`).bind(orderNo).first<{ id: string }>();
+    const mixed = await req("/api/demo/pack/link", { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ orderId: demo!.id, card: realCard }) });
+    expect(mixed.status).toBe(409);
+    expect((await env.DB.prepare(`SELECT status FROM cards WHERE qr_token = ?`).bind(realCard).first<{ status: string }>())!.status).toBe("unused");
+
+    // 다른 사이트에서 온 쓰기는 막고, 꺼져 있으면 없는 주소
+    const cross = await req("/api/demo/pack/lookup", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://evil.example" }, body: "{}" });
+    expect(cross.status).toBe(403);
+    expect((await req("/api/demo/pack/list", undefined, env as Env)).status).toBe(404);
+    expect((await req("/demo/pack", undefined, env as Env)).status).toBe(404);
   });
 
   it("휴대폰 번호가 틀리면 만들지 않고 알려 줍니다", async () => {
