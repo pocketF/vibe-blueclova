@@ -9,7 +9,7 @@
     "db:migrate:local": "wrangler d1 migrations apply blueclova-message --local",
     "typecheck": "tsc --noEmit && tsc --noEmit -p client",
     "test": "vitest run",
-    "build": "esbuild client/upload.ts --bundle --minify --target=es2020,safari14 --outfile=public/assets/upload.js",
+    "build": "esbuild client/upload.ts client/view.ts --bundle --minify --target=es2020,safari14 --outdir=public/assets",
     "pretest": "npm run build"
   },
   "dependencies": {

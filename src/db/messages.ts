@@ -18,6 +18,7 @@ export interface MessageRow {
   consent_version: string | null;
   consented_at: number | null;
   first_viewed_at: number | null;
+  delete_at: number | null;
   deleted_at: number | null;
   recipient_name: string;
 }
@@ -39,7 +40,7 @@ export async function findByUploadToken(db: D1Database, token: string): Promise<
   return db
     .prepare(
       `SELECT m.id, m.order_id, m.status, m.sender_name, m.recipient_label, m.text, m.pin_hash, m.current_media_id,
-              m.consent_version, m.consented_at, m.first_viewed_at, m.deleted_at, o.recipient_name
+              m.consent_version, m.consented_at, m.first_viewed_at, m.delete_at, m.deleted_at, o.recipient_name
        FROM messages m JOIN orders o ON o.id = m.order_id
        WHERE m.upload_token_hash = ?`,
     )
@@ -59,8 +60,8 @@ export async function latestPendingMedia(db: D1Database, messageId: string): Pro
 }
 
 /** 보내는 분이 더 바꿀 수 없는 이유. null이면 수정 가능. */
-export function lockReason(m: Pick<MessageRow, "status" | "first_viewed_at" | "deleted_at">): string | null {
-  if (m.deleted_at || m.status === "expired") return "보관 기간이 끝나 삭제된 메시지입니다.";
+export function lockReason(m: Pick<MessageRow, "status" | "first_viewed_at" | "deleted_at" | "delete_at">, now = Date.now()): string | null {
+  if (m.deleted_at || m.status === "expired" || (m.delete_at !== null && m.delete_at <= now)) return "보관 기간이 끝나 삭제된 메시지입니다.";
   if (m.status === "hidden") return "이 메시지는 숨김 처리되었습니다. 매장으로 문의해 주세요.";
   if (m.first_viewed_at) return "받는 분이 이미 메시지를 열어 보셔서 더 바꿀 수 없습니다.";
   return null;
@@ -142,32 +143,67 @@ export async function markProcessing(db: D1Database, mediaId: string): Promise<v
   await db.prepare(`UPDATE media SET status = 'processing' WHERE id = ? AND status = 'uploading'`).bind(mediaId).run();
 }
 
+async function isCurrent(db: D1Database, messageId: string, mediaId: string): Promise<boolean> {
+  const row = await db.prepare(`SELECT 1 AS x FROM messages WHERE id = ? AND current_media_id = ?`).bind(messageId, mediaId).first();
+  return !!row;
+}
+
 /**
- * 변환 완료: 이 파일을 현재 메시지로 지정. 받는 분이 이미 열어 본 뒤라면 바꾸지 않습니다.
- * 반환값은 이제 필요 없어진 이전 파일. 저장소에서 지운 뒤 markMediaDeleted를 부릅니다.
- * (지우기에 실패해도 '현재가 아닌 ready 파일'은 보관기간 정리 작업이 다시 지웁니다.)
+ * 변환 완료: 이 파일을 현재 메시지로 지정합니다.
+ * - 아직 유효한 업로드(uploading/processing)일 때만 적용합니다. 새 업로드로 대체되어 failed가 된
+ *   예전 업로드의 늦은 완료 알림은 무시합니다.
+ * - 받는 분이 이미 열어 본 뒤라면 바꾸지 않습니다.
+ * 반환값은 저장소에서 지워야 할 파일들입니다: 교체에 성공하면 이전 파일, 거부되면 이 새 파일.
+ * 지운 뒤 markMediaDeleted가 불립니다(지우기에 실패해도 정리 작업이 '현재가 아닌 파일'을 다시 지웁니다).
  */
-export async function markReady(db: D1Database, mediaId: string, durationS: number | null, now = Date.now()): Promise<MediaRow | null> {
+export async function markReady(db: D1Database, mediaId: string, durationS: number | null, now = Date.now()): Promise<MediaRow[]> {
   const media = await getMedia(db, mediaId);
-  if (!media || media.status === "ready" || media.status === "deleted") return null;
-  const msg = await db
-    .prepare(`SELECT id, order_id, current_media_id, first_viewed_at FROM messages WHERE id = ?`)
+  if (!media || media.status === "ready" || media.status === "deleted") return [];
+  if (media.status === "failed") return (await isCurrent(db, media.message_id, mediaId)) ? [] : [media]; // 이미 대체된 업로드: 파일만 정리
+  const before = await db
+    .prepare(`SELECT id, order_id, current_media_id FROM messages WHERE id = ?`)
     .bind(media.message_id)
-    .first<{ id: string; order_id: string; current_media_id: string | null; first_viewed_at: number | null }>();
-  if (!msg) return null;
-  if (msg.first_viewed_at) {
-    await db.prepare(`UPDATE media SET status = 'failed' WHERE id = ?`).bind(mediaId).run();
-    return media;
+    .first<{ id: string; order_id: string; current_media_id: string | null }>();
+  if (!before) return [];
+  if (before.current_media_id === mediaId) {
+    // 다른 처리가 이미 이 파일로 교체함(중복 완료 알림): 상태만 맞추고 아무것도 지우지 않습니다.
+    await db
+      .prepare(`UPDATE media SET status = 'ready', ready_at = COALESCE(ready_at, ?), duration_s = COALESCE(duration_s, ?) WHERE id = ? AND status IN ('uploading','processing')`)
+      .bind(now, durationS, mediaId)
+      .run();
+    return [];
   }
-  const previous = msg.current_media_id ? await getMedia(db, msg.current_media_id) : null;
+  // 메시지 교체와 "이 업로드가 아직 유효함" 확인을 한 문장으로: 그 사이 상태가 바뀌면 0행.
+  const swapped = await db
+    .prepare(
+      `UPDATE messages SET current_media_id = ?1, status = 'ready', updated_at = ?2
+       WHERE id = ?3 AND first_viewed_at IS NULL
+         AND current_media_id IS ?4
+         AND EXISTS (SELECT 1 FROM media WHERE id = ?1 AND message_id = ?3 AND status IN ('uploading','processing'))`,
+    )
+    .bind(mediaId, now, before.id, before.current_media_id)
+    .run();
+  if (!swapped.meta.changes) {
+    // 같은 파일의 완료 처리가 동시에 두 번 들어와 다른 쪽이 이미 교체했다면: 아무것도 지우지 않습니다.
+    if (await isCurrent(db, before.id, mediaId)) return [];
+    // 현재 파일이 아닐 때만 실패로 표시하고 정리 대상으로 돌려줍니다(조건으로 현재 파일은 다시 한 번 제외).
+    const [rejected] = await db.batch([
+      db
+        .prepare(
+          `UPDATE media SET status = 'failed' WHERE id = ?1 AND status IN ('uploading','processing')
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE id = ?2 AND current_media_id = ?1)`,
+        )
+        .bind(mediaId, before.id),
+      eventStatement(db, { type: "media.rejected", actor: "system", messageId: before.id, orderId: before.order_id, detail: { mediaId } }, now),
+    ]);
+    return rejected!.meta.changes ? [media] : [];
+  }
   await db.batch([
     db.prepare(`UPDATE media SET status = 'ready', ready_at = ?, duration_s = ? WHERE id = ?`).bind(now, durationS, mediaId),
-    db
-      .prepare(`UPDATE messages SET current_media_id = ?, status = 'ready', updated_at = ? WHERE id = ? AND first_viewed_at IS NULL`)
-      .bind(mediaId, now, msg.id),
-    eventStatement(db, { type: "media.ready", actor: "system", messageId: msg.id, orderId: msg.order_id, detail: { mediaId, durationS } }, now),
+    eventStatement(db, { type: "media.ready", actor: "system", messageId: before.id, orderId: before.order_id, detail: { mediaId, durationS } }, now),
   ]);
-  return previous;
+  const previous = before.current_media_id ? await getMedia(db, before.current_media_id) : null;
+  return previous ? [previous] : [];
 }
 
 export async function markFailed(db: D1Database, mediaId: string, reason: string, now = Date.now()): Promise<void> {

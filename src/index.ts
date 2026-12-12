@@ -7,6 +7,7 @@ import type { AppBindings } from "./env";
 import { adminPages } from "./routes/admin";
 import { mediaFiles, senderApi, senderPages } from "./routes/sender";
 import { webhooks } from "./routes/webhooks";
+import { recipientApi, recipientPages } from "./routes/recipient";
 
 const app = new Hono<AppBindings>();
 
@@ -48,6 +49,8 @@ app.route("/u", senderPages);
 app.route("/api/u", senderApi);
 app.route("/media", mediaFiles);
 app.route("/api/webhooks", webhooks);
+app.route("/c", recipientPages);
+app.route("/api/c", recipientApi);
 
 app.notFound((c) => c.json({ error: "찾을 수 없습니다." }, 404));
 app.onError((err, c) => {

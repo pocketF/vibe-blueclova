@@ -268,4 +268,75 @@ describe("Stream webhook", () => {
     const msg = await env.DB.prepare(`SELECT status FROM messages WHERE order_id=?`).bind(o.orderId).first();
     expect(msg).toEqual({ status: "ready" });
   });
+  async function readyHook(uid: string) {
+    const body = JSON.stringify({ uid, readyToStream: true, duration: 30, status: { state: "ready" } });
+    return req("/api/webhooks/stream", { method: "POST", body, headers: { "Webhook-Signature": await sign(body) } });
+  }
+
+  async function mediaRows(orderId: string) {
+    const rows = await env.DB.prepare(
+      `SELECT m.stream_uid, m.status, (g.current_media_id = m.id) AS current FROM media m JOIN messages g ON g.id=m.message_id WHERE g.order_id=? ORDER BY m.created_at`,
+    ).bind(orderId).all();
+    return rows.results;
+  }
+
+  it("if the recipient opened the old video first, a late new upload is dropped and the old video is kept", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    const calls = mockStream(videos);
+    const o = await newOrder("S-14");
+    await consent(o.uploadToken);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const first = Object.keys(videos)[0]!;
+    expect((await readyHook(first)).status).toBe(200);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const second = Object.keys(videos).find((k) => k !== first)!;
+    await env.DB.prepare(`UPDATE messages SET first_viewed_at=? WHERE order_id=?`).bind(Date.now(), o.orderId).run();
+    expect((await readyHook(second)).status).toBe(200);
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith(first))).toBe(false);
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith(second))).toBe(true);
+    expect(await mediaRows(o.orderId)).toEqual([
+      { stream_uid: first, status: "ready", current: 1 },
+      { stream_uid: second, status: "deleted", current: 0 },
+    ]);
+  });
+
+  it("a duplicate completion for the file that already became current deletes nothing", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    const calls = mockStream(videos);
+    const o = await newOrder("S-16");
+    await consent(o.uploadToken);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const uid = Object.keys(videos)[0]!;
+    // 다른 처리(조회 또는 웹훅)가 교체까지 끝낸 직후의 상태를 재현
+    await env.DB.prepare(
+      `UPDATE messages SET current_media_id=(SELECT id FROM media WHERE stream_uid=?), status='ready' WHERE order_id=?`,
+    ).bind(uid, o.orderId).run();
+    expect((await readyHook(uid)).status).toBe(200);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    const rows = await mediaRows(o.orderId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ stream_uid: uid, current: 1 });
+    expect(rows[0]!.status).not.toBe("failed");
+  });
+
+  it("a late 'ready' for a replaced upload is ignored and never deletes the newer one", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    const calls = mockStream(videos);
+    const o = await newOrder("S-15");
+    await consent(o.uploadToken);
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const first = Object.keys(videos)[0]!;
+    // 변환이 끝나기 전에 다시 올림: 첫 업로드는 대체됨
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "100" } });
+    const second = Object.keys(videos).find((k) => k !== first)!;
+    expect((await readyHook(second)).status).toBe(200);
+    // 대체된 첫 업로드의 늦은 완료 알림
+    expect((await readyHook(first)).status).toBe(200);
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith(second))).toBe(false);
+    expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith(first))).toBe(true);
+    expect(await mediaRows(o.orderId)).toEqual([
+      { stream_uid: first, status: "deleted", current: 0 },
+      { stream_uid: second, status: "ready", current: 1 },
+    ]);
+  });
 });

@@ -133,3 +133,27 @@ export async function verifyStreamWebhook(secret: string, header: string | null,
   const hex = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
   return timingSafeEqual(hex, parts.sig1);
 }
+
+export type DownloadStatus = { status: "ready" | "inprogress" | "error" | "none"; percent: number };
+
+/** MP4 다운로드 상태. 없으면 만들기를 요청합니다(영상이 재생 가능해야 함). */
+export async function ensureMp4Download(env: Env, uid: string): Promise<DownloadStatus> {
+  const { account, token } = requireConfig(env);
+  const url = `${API}/accounts/${account}/stream/${uid}/downloads`;
+  const read = (body: { result?: { default?: { status?: string; percentComplete?: number } } }): DownloadStatus => {
+    const d = body.result?.default;
+    if (!d?.status) return { status: "none", percent: 0 };
+    return { status: d.status as DownloadStatus["status"], percent: d.percentComplete ?? 0 };
+  };
+  const got = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!got.ok) throw new Error(`Stream 다운로드 조회 실패: HTTP ${got.status}`);
+  const current = read(await got.json());
+  if (current.status !== "none") return current;
+  const made = await fetch(url, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+  if (!made.ok) throw new Error(`Stream 다운로드 생성 실패: HTTP ${made.status}`);
+  return read(await made.json());
+}
+
+export function streamDownloadUrl(env: Env, signedToken: string): string {
+  return `https://customer-${env.STREAM_CUSTOMER_CODE}.cloudflarestream.com/${signedToken}/downloads/default.mp4`;
+}

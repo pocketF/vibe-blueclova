@@ -20,7 +20,7 @@ import {
   type MessageRow,
 } from "../db/messages";
 import type { AppBindings, Env } from "../env";
-import { deleteMediaFile, playbackFor } from "../media";
+import { deleteMediaFile, downloadFor, playbackFor } from "../media";
 import { verifyPath } from "../lib/signed-url";
 import { createTusUpload, getVideo, StreamConfigError } from "../stream/client";
 import { SenderPage } from "../pages/sender";
@@ -55,9 +55,9 @@ export async function refreshPending(env: Env, ctx: { waitUntil(p: Promise<unkno
     return;
   }
   if (v.readyToStream && v.state === "ready") {
-    const previous = await markReady(env.DB, pending.id, v.duration);
-    if (previous) {
-      const job = deleteMediaFile(env, previous).catch((e) => console.error("이전 파일 삭제 실패", e));
+    const obsolete = await markReady(env.DB, pending.id, v.duration);
+    if (obsolete.length) {
+      const job = Promise.all(obsolete.map((m) => deleteMediaFile(env, m))).catch((e) => console.error("필요 없는 파일 삭제 실패", e));
       ctx ? ctx.waitUntil(job) : await job;
     }
   } else if (v.state === "error") {
@@ -183,18 +183,30 @@ senderApi.put("/:token/audio", async (c) => {
     await markFailed(c.env.DB, mediaId, "r2_put_failed");
     return c.json({ error: "업로드가 끊겼습니다. 다시 시도해 주세요." }, 502);
   }
-  const previous = await markReady(c.env.DB, mediaId, Number.isFinite(claimed) && claimed > 0 ? claimed : null);
-  if (previous) c.executionCtx.waitUntil(deleteMediaFile(c.env, previous).catch((e) => console.error("이전 파일 삭제 실패", e)));
+  const obsolete = await markReady(c.env.DB, mediaId, Number.isFinite(claimed) && claimed > 0 ? claimed : null);
+  if (obsolete.length) {
+    c.executionCtx.waitUntil(Promise.all(obsolete.map((m) => deleteMediaFile(c.env, m))).catch((e) => console.error("필요 없는 파일 삭제 실패", e)));
+  }
+  if (obsolete.some((m) => m.id === mediaId)) return c.json({ error: "받는 분이 이미 메시지를 열어 보셔서 바꿀 수 없습니다." }, 409);
   return c.json(await stateJson(c.env, (await load(c))!));
 });
 
 senderApi.get("/:token/preview", async (c) => {
   const msg = await load(c);
   if (!msg) return notFound(c);
-  if (msg.deleted_at) return c.json({ error: lockReason(msg) }, 410);
+  if (msg.deleted_at || (msg.delete_at !== null && msg.delete_at <= Date.now())) return c.json({ error: lockReason(msg) }, 410);
   const media = msg.current_media_id ? await getMedia(c.env.DB, msg.current_media_id) : null;
   if (!media) return c.json({ error: "아직 올린 파일이 없습니다." }, 404);
   return c.json(await playbackFor(c.env, media, 1800));
+});
+
+senderApi.get("/:token/download", async (c) => {
+  const msg = await load(c);
+  if (!msg) return notFound(c);
+  if (msg.deleted_at || (msg.delete_at !== null && msg.delete_at <= Date.now())) return c.json({ error: lockReason(msg) }, 410);
+  const media = msg.current_media_id ? await getMedia(c.env.DB, msg.current_media_id) : null;
+  if (!media) return c.json({ error: "아직 올린 파일이 없습니다." }, 404);
+  return c.json(await downloadFor(c.env, media));
 });
 
 // ---- 음성 파일 재생 (서명 주소) ----
@@ -221,5 +233,9 @@ mediaFiles.get("/a/:id", async (c) => {
     return new Response(obj.body, { status: 206, headers });
   }
   headers.set("Content-Length", String(obj.size));
+  if (c.req.query("dl") === "1") {
+    const ext = (obj.httpMetadata?.contentType ?? "").includes("webm") ? "webm" : (obj.httpMetadata?.contentType ?? "").includes("mpeg") ? "mp3" : "m4a";
+    headers.set("Content-Disposition", `attachment; filename="blueclova-message.${ext}"`);
+  }
   return new Response(obj.body, { status: 200, headers });
 });
