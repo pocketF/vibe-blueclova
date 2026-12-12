@@ -29,6 +29,8 @@
     "RETENTION_AFTER_FIRST_VIEW_DAYS": "30",
     "RETENTION_UNVIEWED_DAYS": "90",
     "DELETION_NOTICE_DAYS": "3",
+    // 엑셀 붙여넣기 때 상품명에 이 글자가 있는 주문만 영상카드 주문으로 등록합니다.
+    "VIDEO_PRODUCT_KEYWORD": "영상카드",
     // 아직 미정: 옵션 판매가, 미업로드 주문 처리(refund | credit | none | undecided)
     "OPTION_PRICE_KRW": "",
     "NO_UPLOAD_POLICY": "undecided"
