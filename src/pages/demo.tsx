@@ -13,7 +13,7 @@ input{width:100%;border:1px solid #d5dad5;border-radius:10px;padding:12px;font:i
 button,a.btn{display:block;text-align:center;text-decoration:none;font:inherit;border:0;border-radius:12px;padding:14px;width:100%;font-weight:700;cursor:pointer;margin-top:14px;background:#2f5d48;color:#fff}
 .err{background:#fdecec;color:#9b2c2c;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:14px}
 .muted{color:#7d8781;font-size:13px}.big{font-size:20px;font-weight:700;letter-spacing:.02em}
-.qr{width:220px;height:220px;margin:8px auto;display:block}
+.qr{width:220px;height:220px;margin:8px auto;display:block}.qr svg{width:100%;height:100%;display:block}
 ol{padding-left:20px;margin:6px 0}
 `;
 
