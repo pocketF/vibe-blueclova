@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "../src/lib/scan.ts"]
 }

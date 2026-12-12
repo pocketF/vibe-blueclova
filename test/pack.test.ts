@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config";
 import { createBatch } from "../src/db/cards";
 import { createOrder } from "../src/db/orders";
 import { linkCard, lookupTracking, packList, parseCardInput } from "../src/db/pack";
+import { looksLikeCard, trackingTail } from "../src/lib/scan";
 
 const cfg = loadConfig({});
 const DAY = 86400_000;
@@ -44,6 +45,28 @@ describe("tracking lookup", () => {
     expect(r).toMatchObject({ ok: true, order: { id } });
     expect(await lookupTracking(env.DB, "999988887777")).toMatchObject({ ok: false, code: "not_video" });
     expect(await lookupTracking(env.DB, "")).toMatchObject({ ok: false, code: "bad_input" });
+  });
+});
+
+describe("Kurly Nextmile invoice (QR holds the tracking number)", () => {
+  // 실제 송장 QR 해독값과 같은 형식(번호는 테스트용)
+  const KURLY = "250-CA-0142603260077-0001";
+
+  it("the invoice QR is treated as a tracking number, never as a card", () => {
+    expect(looksLikeCard(KURLY)).toBe(false);
+    expect(looksLikeCard("250CA01426032600770001")).toBe(false); // 대시 없이 직접 입력해도
+    expect(looksLikeCard("611122223333")).toBe(false);
+    expect(looksLikeCard("23456789")).toBe(false); // 숫자만 8자리는 송장
+    expect(looksLikeCard("https://msg.blueclova.com/c/AAAAAAAAAAAAAAAAAAAAAA")).toBe(true);
+    expect(looksLikeCard("abcd-2345")).toBe(true);
+  });
+
+  it("matches with or without dashes, any case, and lists the serial instead of the box number", async () => {
+    const id = await order({ tracking: KURLY });
+    expect(await lookupTracking(env.DB, KURLY)).toMatchObject({ ok: true, order: { id } });
+    expect(await lookupTracking(env.DB, "250ca01426032600770001")).toMatchObject({ ok: true, order: { id } });
+    expect(trackingTail("250CA01426032600770001")).toBe("0077");
+    expect(trackingTail("611122223333")).toBe("3333");
   });
 });
 

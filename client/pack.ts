@@ -4,6 +4,7 @@
  * 바코드 인식: zxing-wasm(모든 휴대폰에서 같은 동작). wasm은 /assets에서 받습니다.
  */
 import { BarcodeDetector, prepareZXingModule } from "barcode-detector/ponyfill";
+import { looksLikeCard } from "../src/lib/scan";
 
 prepareZXingModule({
   overrides: { locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? `/assets/${path}` : prefix + path) },
@@ -209,7 +210,6 @@ async function link() {
   prompt("err", d.error ?? "연결하지 못했어요", `${who(o)} · 다른 카드를 찍으세요`);
 }
 
-const looksLikeCard = (v: string) => /\/c\/[A-Za-z0-9_-]{22}/.test(v) || /^[A-Za-z0-9_-]{22}$/.test(v) || /^[2-9A-Z]{4}-?[2-9A-Z]{4}$/i.test(v.trim());
 
 let last = "";
 let lastAt = 0;

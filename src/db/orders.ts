@@ -19,10 +19,8 @@ export type CreateResult =
   | { ok: true; orderId: string; orderNo: string; uploadToken: string }
   | { ok: false; orderNo: string; error: string };
 
-export function normalizeTracking(input: string | null | undefined): string | null {
-  const digits = (input ?? "").replace(/[\s-]/g, "");
-  return digits ? digits : null;
-}
+import { normalizeTracking } from "../lib/scan";
+export { normalizeTracking };
 
 export function validateOrder(input: NewOrder): { value?: Required<NewOrder>; error?: string } {
   const orderNo = input.orderNo?.trim();

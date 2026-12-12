@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { loadConfig } from "../config";
 import { linkCard, lookupTracking, packList } from "../db/pack";
 import type { AppBindings } from "../env";
+import { trackingTail } from "../lib/scan";
 import { kstDate, normalizeDate } from "../lib/time";
 import { PackPage } from "../pages/pack";
 
@@ -25,7 +26,7 @@ packApi.get("/list", async (c) => {
     orders: rows.map((r) => ({
       id: r.id,
       recipientName: r.recipient_name,
-      trackingLast4: r.tracking_no ? r.tracking_no.slice(-4) : null,
+      trackingLast4: trackingTail(r.tracking_no),
       cardCode: r.card_code,
       uploaded: !!r.has_media,
     })),
@@ -42,7 +43,7 @@ packApi.post("/lookup", async (c) => {
     order: {
       id: o.id,
       recipientName: o.recipient_name,
-      trackingLast4: o.tracking_no ? o.tracking_no.slice(-4) : null,
+      trackingLast4: trackingTail(o.tracking_no),
       shipDate: o.ship_date,
       cardCode: o.card_code,
       uploaded: !!o.has_media,
