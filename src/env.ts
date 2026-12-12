@@ -43,8 +43,16 @@ export interface Env {
   NO_UPLOAD_POLICY: string;
   /** 문자·안내에 쓰는 매장 이름 */
   BRAND_NAME?: string;
-  /** 문자 발송 업체. 지금은 none(보내지 않음)만 지원 */
+  /** 문자 발송 업체: none(보내지 않음) | cafe24 */
   SMS_PROVIDER?: string;
+
+  /** 카페24 쇼핑몰 ID(xxx.cafe24.com의 xxx), 앱 Client ID */
+  CAFE24_MALL_ID?: string;
+  CAFE24_CLIENT_ID?: string;
+  /** 비밀: 카페24 앱 Client Secret */
+  CAFE24_CLIENT_SECRET?: string;
+  /** 카페24에 등록된 발신번호의 번호(sender_no). 관리자 화면 "카페24 연결"에서 확인 */
+  CAFE24_SMS_SENDER_NO?: string;
 }
 
 export interface Staff {
