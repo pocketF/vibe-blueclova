@@ -1,0 +1,167 @@
+import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import app from "../src/index";
+import type { Env } from "../src/env";
+import { createOrder } from "../src/db/orders";
+import { runRetention, STALE_UPLOAD_MS } from "../src/jobs/retention";
+import type { SmsMessage, SmsSender } from "../src/sms";
+
+const BASE = "https://msg.test";
+const DAY = 86400_000;
+const LIMITS = { notices: 50, messages: 50, media: 100 };
+const testEnv = { ...env, BRAND_NAME: "테스트꽃집" } as Env;
+afterEach(() => vi.restoreAllMocks());
+
+async function req(path: string, init?: RequestInit) {
+  const ctx = createExecutionContext();
+  const res = await app.fetch(new Request(BASE + path, init), testEnv, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+let seq = 0;
+/** 주문 + 동의 + 음성 업로드까지 마친 메시지 */
+async function readyMessage() {
+  const o = await createOrder(env.DB, { orderNo: `T-${++seq}`, recipientName: "김받는", buyerPhone: "010-1234-5678" }, { staff: "s", dataKey: env.DATA_KEY });
+  if (!o.ok) throw new Error(o.error);
+  await req(`/api/u/${o.uploadToken}/details`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ senderName: "이보냄", recipientLabel: "엄마", text: "사랑해요", pin: "1234", consents: { collect: true, overseas: true, responsibility: true } }),
+  });
+  const r = await req(`/api/u/${o.uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "audio/mp4", "Content-Length": "10" }, body: new Uint8Array(10) });
+  expect(r.status).toBe(200);
+  const m = (await env.DB.prepare(
+    `SELECT g.id, f.id AS media_id, f.r2_key FROM messages g JOIN media f ON f.id = g.current_media_id WHERE g.order_id = ?`,
+  ).bind(o.orderId).first<{ id: string; media_id: string; r2_key: string }>())!;
+  return { orderId: o.orderId, uploadToken: o.uploadToken, messageId: m.id, mediaId: m.media_id, r2Key: m.r2_key };
+}
+
+const setDeleteAt = (messageId: string, at: number) => env.DB.prepare(`UPDATE messages SET delete_at = ? WHERE id = ?`).bind(at, messageId).run();
+
+function fakeSms(fail = false) {
+  const sent: SmsMessage[] = [];
+  const sms: SmsSender = {
+    name: "fake",
+    enabled: true,
+    async send(m) {
+      if (fail) return { ok: false, error: "provider_down" };
+      sent.push(m);
+      return { ok: true };
+    },
+  };
+  return { sms, sent };
+}
+
+describe("deletion notice", () => {
+  it("texts the buyer once, a few days before deletion", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    await setDeleteAt(m.messageId, now + 2 * DAY);
+    const { sms, sent } = fakeSms();
+    await runRetention(testEnv, now, LIMITS, sms);
+    const mine = sent.filter((s) => s.to === "01012345678" && s.kind === "deletion_notice");
+    expect(mine.length).toBeGreaterThanOrEqual(1);
+    expect(mine[0]!.text).toContain("[테스트꽃집]");
+    expect(mine[0]!.text).toContain("내려받아");
+    const before = sent.length;
+    await runRetention(testEnv, now + 60_000, LIMITS, sms);
+    expect(sent.length).toBe(before);
+  });
+
+  it("not yet inside the notice window: nothing sent", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    await setDeleteAt(m.messageId, now + 10 * DAY);
+    const { sms } = fakeSms();
+    await runRetention(testEnv, now, LIMITS, sms);
+    const row = await env.DB.prepare(`SELECT deletion_notice_sent_at FROM messages WHERE id=?`).bind(m.messageId).first();
+    expect(row).toEqual({ deletion_notice_sent_at: null });
+  });
+
+  it("a failed send is retried on the next run; with SMS turned off nothing is marked", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    await setDeleteAt(m.messageId, now + DAY);
+    await runRetention(testEnv, now, LIMITS); // 기본값: SMS_PROVIDER 없음 = 보내지 않음
+    const q = () => env.DB.prepare(`SELECT deletion_notice_sent_at AS t FROM messages WHERE id=?`).bind(m.messageId).first<{ t: number | null }>();
+    expect((await q())!.t).toBeNull();
+    await runRetention(testEnv, now, LIMITS, fakeSms(true).sms);
+    expect((await q())!.t).toBeNull();
+    await runRetention(testEnv, now, LIMITS, fakeSms().sms);
+    expect((await q())!.t).toBe(now);
+  });
+});
+
+describe("expiry", () => {
+  it("deletes the file and personal data once the date passes", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    expect(await env.AUDIO.head(m.r2Key)).not.toBeNull();
+    await setDeleteAt(m.messageId, now - 1);
+    const r = await runRetention(testEnv, now, LIMITS);
+    expect(r.messagesExpired).toBeGreaterThanOrEqual(1);
+    expect(await env.AUDIO.head(m.r2Key)).toBeNull();
+    const msg = await env.DB.prepare(
+      `SELECT status, deleted_at, sender_name, recipient_label, text, pin_hash FROM messages WHERE id=?`,
+    ).bind(m.messageId).first();
+    expect(msg).toEqual({ status: "expired", deleted_at: now, sender_name: null, recipient_label: null, text: null, pin_hash: null });
+    expect(await env.DB.prepare(`SELECT status FROM media WHERE id=?`).bind(m.mediaId).first()).toEqual({ status: "deleted" });
+    expect(await env.DB.prepare(`SELECT buyer_phone_enc FROM orders WHERE id=?`).bind(m.orderId).first()).toEqual({ buyer_phone_enc: null });
+  });
+
+  it("if a file cannot be deleted, the message stays and is retried next run", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    await setDeleteAt(m.messageId, now - 1);
+    const del = vi.spyOn(testEnv.AUDIO, "delete").mockRejectedValueOnce(new Error("r2 down"));
+    const r1 = await runRetention(testEnv, now, LIMITS);
+    expect(r1.errors).toBeGreaterThanOrEqual(1);
+    expect(await env.DB.prepare(`SELECT deleted_at FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ deleted_at: null });
+    del.mockRestore();
+    await runRetention(testEnv, now + 1000, LIMITS);
+    expect(await env.DB.prepare(`SELECT status FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ status: "expired" });
+  });
+
+  it("messages without a deletion date (not shipped yet) are left alone", async () => {
+    const m = await readyMessage();
+    await runRetention(testEnv, Date.now() + 365 * DAY, LIMITS);
+    expect(await env.DB.prepare(`SELECT status FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ status: "ready" });
+  });
+});
+
+describe("leftover files", () => {
+  async function addMedia(messageId: string, status: string, createdAt: number) {
+    const id = crypto.randomUUID();
+    const key = `test/${id}`;
+    await env.AUDIO.put(key, new Uint8Array(1));
+    await env.DB.prepare(`INSERT INTO media (id, message_id, kind, r2_key, status, created_at) VALUES (?, ?, 'audio', ?, ?, ?)`)
+      .bind(id, messageId, key, status, createdAt)
+      .run();
+    return { id, key };
+  }
+  const statusOf = async (id: string) => (await env.DB.prepare(`SELECT status FROM media WHERE id=?`).bind(id).first<{ status: string }>())!.status;
+
+  it("removes replaced, failed and long-stuck uploads, but never the current file or a fresh upload", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    const replaced = await addMedia(m.messageId, "ready", now - DAY);
+    const failed = await addMedia(m.messageId, "failed", now - DAY);
+    const stuck = await addMedia(m.messageId, "uploading", now - STALE_UPLOAD_MS - 1);
+    const fresh = await addMedia(m.messageId, "uploading", now - 60_000);
+    await runRetention(testEnv, now, LIMITS);
+    for (const f of [replaced, failed, stuck]) {
+      expect(await statusOf(f.id)).toBe("deleted");
+      expect(await env.AUDIO.head(f.key)).toBeNull();
+    }
+    expect(await statusOf(fresh.id)).toBe("uploading");
+    expect(await statusOf(m.mediaId)).toBe("ready");
+    expect(await env.AUDIO.head(m.r2Key)).not.toBeNull();
+  });
+});
+
+describe("cron entry point", () => {
+  it("the worker exposes a scheduled handler", () => {
+    expect(typeof (app as unknown as { scheduled: unknown }).scheduled).toBe("function");
+  });
+});

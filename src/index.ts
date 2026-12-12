@@ -1,3 +1,4 @@
+import { runRetention } from "./jobs/retention";
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { requireStaff } from "./auth/access";
@@ -5,7 +6,7 @@ import { sameOriginWrites } from "./auth/origin";
 import { packApi } from "./routes/pack";
 import { loadConfig } from "./config";
 import { StreamConfigError } from "./stream/client";
-import type { AppBindings } from "./env";
+import type { AppBindings, Env } from "./env";
 import { adminPages } from "./routes/admin";
 import { mediaFiles, senderApi, senderPages } from "./routes/sender";
 import { webhooks } from "./routes/webhooks";
@@ -62,4 +63,15 @@ app.onError((err, c) => {
   return c.json({ error: "일시적인 오류입니다. 잠시 후 다시 시도해 주세요." }, 500);
 });
 
-export default app;
+/** 매시 보관기간 정리 (wrangler.jsonc triggers.crons) */
+async function scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+  ctx.waitUntil(
+    runRetention(env).then(
+      (r) => console.log("retention", JSON.stringify(r)),
+      (e) => console.error("retention failed", e),
+    ),
+  );
+}
+
+// Hono 앱(fetch)에 예약 작업(scheduled)을 붙여 내보냅니다. 테스트는 app.request를 그대로 씁니다.
+export default Object.assign(app, { scheduled });
