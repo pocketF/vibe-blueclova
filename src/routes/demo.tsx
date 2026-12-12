@@ -63,10 +63,20 @@ demoPages.post("/", async (c) => {
   const recipient = typeof form.recipient === "string" && form.recipient.trim() ? form.recipient.slice(0, 40) : "시험 받는 분";
   const now = Date.now();
 
-  const count = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE created_by = ? AND created_at >= ?`)
-    .bind(DEMO_ACTOR, kstDayStart(now))
-    .first<{ n: number }>();
-  if ((count?.n ?? 0) >= DEMO_DAILY_LIMIT) {
+  // 하루 한도는 읽고 비교하지 않고, 한 문장(upsert)으로 자리를 먼저 잡아 동시 요청에도 넘지 않게 합니다.
+  // verify_attempts 표를 함께 쓰며, locked_until을 그날 끝으로 두어 정리 작업이 그날 기록을 지우지 않게 합니다.
+  const dayStart = kstDayStart(now);
+  const quotaKey = `demo|${kstDate(now)}`;
+  const reserved = await c.env.DB.prepare(
+    `INSERT INTO verify_attempts (key, failures, window_start, locked_until) VALUES (?1, 1, ?2, ?3)
+     ON CONFLICT(key) DO UPDATE SET failures = failures + 1
+     RETURNING failures`,
+  )
+    .bind(quotaKey, dayStart, dayStart + 86_400_000)
+    .first<{ failures: number }>();
+  const refund = () => c.env.DB.prepare(`UPDATE verify_attempts SET failures = max(failures - 1, 0) WHERE key = ?`).bind(quotaKey).run();
+  if ((reserved?.failures ?? Infinity) > DEMO_DAILY_LIMIT) {
+    await refund();
     return c.html(<DemoFormPage cfg={cfg} error={`오늘은 시범 주문을 ${DEMO_DAILY_LIMIT}건까지 만들 수 있어요. 내일 다시 해 주세요.`} />, 429);
   }
 
@@ -84,6 +94,7 @@ demoPages.post("/", async (c) => {
     if (order.ok || (order.error !== "이미 등록된 주문입니다." && order.error !== "다른 주문에 이미 있는 송장번호입니다.")) break;
   }
   if (!order || !order.ok) {
+    await refund();
     return c.html(<DemoFormPage cfg={cfg} error={order?.error ?? "시범 주문을 만들지 못했어요."} />, 400);
   }
 

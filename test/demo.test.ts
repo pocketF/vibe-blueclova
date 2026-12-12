@@ -6,6 +6,7 @@ import { DEMO_ACTOR, DEMO_DAILY_LIMIT } from "../src/routes/demo";
 import { createOrder } from "../src/db/orders";
 import { createBatch } from "../src/db/cards";
 import { kstDate } from "../src/lib/time";
+import { pruneVerifyAttempts } from "../src/db/start";
 
 const BASE = "https://msg.test";
 const onEnv = { ...env, DEMO_ORDERS: "on", PUBLIC_BASE_URL: BASE } as Env;
@@ -120,6 +121,25 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     const res = await post({ phone: "12345" });
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("휴대폰 번호가 올바르지 않습니다");
+  });
+
+  it("번호가 틀려 못 만든 요청은 한도에서 빠집니다", async () => {
+    for (let i = 0; i < DEMO_DAILY_LIMIT + 2; i++) expect((await post({ phone: "12345" })).status).toBe(400);
+    expect((await post({ phone: "010-1234-5678" })).status).toBe(200);
+  });
+
+  it("하루 한도는 동시에 요청해도 넘지 않습니다", async () => {
+    const before = await env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE created_by = ?`).bind(DEMO_ACTOR).first<{ n: number }>();
+    const attempts = DEMO_DAILY_LIMIT - before!.n + 10;
+    const results = await Promise.all(Array.from({ length: attempts }, () => post({ phone: "010-1234-5678" })));
+    const ok = results.filter((r) => r.status === 200).length;
+    expect(ok).toBe(DEMO_DAILY_LIMIT - before!.n);
+    expect(results.filter((r) => r.status === 429).length).toBe(10);
+    const after = await env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE created_by = ?`).bind(DEMO_ACTOR).first<{ n: number }>();
+    expect(after!.n).toBe(DEMO_DAILY_LIMIT);
+    // 정리 작업이 돌아도 그날 한도 기록은 남습니다.
+    await pruneVerifyAttempts(env.DB, Date.now() + 61 * 60_000);
+    expect((await post({ phone: "010-1234-5678" })).status).toBe(429);
   });
 
   it("하루에 정해진 건수까지만 만듭니다", async () => {
