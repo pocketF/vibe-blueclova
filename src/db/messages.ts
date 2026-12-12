@@ -143,6 +143,11 @@ export async function markProcessing(db: D1Database, mediaId: string): Promise<v
   await db.prepare(`UPDATE media SET status = 'processing' WHERE id = ? AND status = 'uploading'`).bind(mediaId).run();
 }
 
+async function isCurrent(db: D1Database, messageId: string, mediaId: string): Promise<boolean> {
+  const row = await db.prepare(`SELECT 1 AS x FROM messages WHERE id = ? AND current_media_id = ?`).bind(messageId, mediaId).first();
+  return !!row;
+}
+
 /**
  * 변환 완료: 이 파일을 현재 메시지로 지정합니다.
  * - 아직 유효한 업로드(uploading/processing)일 때만 적용합니다. 새 업로드로 대체되어 failed가 된
@@ -154,12 +159,20 @@ export async function markProcessing(db: D1Database, mediaId: string): Promise<v
 export async function markReady(db: D1Database, mediaId: string, durationS: number | null, now = Date.now()): Promise<MediaRow[]> {
   const media = await getMedia(db, mediaId);
   if (!media || media.status === "ready" || media.status === "deleted") return [];
-  if (media.status === "failed") return [media]; // 이미 대체된 업로드: 파일만 정리
+  if (media.status === "failed") return (await isCurrent(db, media.message_id, mediaId)) ? [] : [media]; // 이미 대체된 업로드: 파일만 정리
   const before = await db
     .prepare(`SELECT id, order_id, current_media_id FROM messages WHERE id = ?`)
     .bind(media.message_id)
     .first<{ id: string; order_id: string; current_media_id: string | null }>();
   if (!before) return [];
+  if (before.current_media_id === mediaId) {
+    // 다른 처리가 이미 이 파일로 교체함(중복 완료 알림): 상태만 맞추고 아무것도 지우지 않습니다.
+    await db
+      .prepare(`UPDATE media SET status = 'ready', ready_at = COALESCE(ready_at, ?), duration_s = COALESCE(duration_s, ?) WHERE id = ? AND status IN ('uploading','processing')`)
+      .bind(now, durationS, mediaId)
+      .run();
+    return [];
+  }
   // 메시지 교체와 "이 업로드가 아직 유효함" 확인을 한 문장으로: 그 사이 상태가 바뀌면 0행.
   const swapped = await db
     .prepare(
@@ -171,11 +184,19 @@ export async function markReady(db: D1Database, mediaId: string, durationS: numb
     .bind(mediaId, now, before.id, before.current_media_id)
     .run();
   if (!swapped.meta.changes) {
-    await db.batch([
-      db.prepare(`UPDATE media SET status = 'failed' WHERE id = ? AND status IN ('uploading','processing')`).bind(mediaId),
+    // 같은 파일의 완료 처리가 동시에 두 번 들어와 다른 쪽이 이미 교체했다면: 아무것도 지우지 않습니다.
+    if (await isCurrent(db, before.id, mediaId)) return [];
+    // 현재 파일이 아닐 때만 실패로 표시하고 정리 대상으로 돌려줍니다(조건으로 현재 파일은 다시 한 번 제외).
+    const [rejected] = await db.batch([
+      db
+        .prepare(
+          `UPDATE media SET status = 'failed' WHERE id = ?1 AND status IN ('uploading','processing')
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE id = ?2 AND current_media_id = ?1)`,
+        )
+        .bind(mediaId, before.id),
       eventStatement(db, { type: "media.rejected", actor: "system", messageId: before.id, orderId: before.order_id, detail: { mediaId } }, now),
     ]);
-    return [media];
+    return rejected!.meta.changes ? [media] : [];
   }
   await db.batch([
     db.prepare(`UPDATE media SET status = 'ready', ready_at = ?, duration_s = ? WHERE id = ?`).bind(now, durationS, mediaId),
