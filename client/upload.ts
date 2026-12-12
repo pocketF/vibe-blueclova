@@ -323,10 +323,47 @@ function render() {
   show("processing", !!processing || (!!s.pending && s.pending.kind === "video"));
   show("done-msg", !!s.current && !s.pending);
   show("redo-box", canUpload && !!s.current && !s.pending);
+  show("download-box", !!s.current);
   if (s.current) loadPreview();
   clearTimeout(pollTimer);
   if (s.pending) pollTimer = window.setTimeout(refresh, 5000);
 }
+
+// 보낸 분도 보관 기간이 끝나기 전에 직접 저장할 수 있습니다(삭제 안내 문자의 링크가 이 화면으로 옵니다).
+let dlTries = 0;
+async function download() {
+  const btn = $("download") as HTMLButtonElement;
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${api}/download`);
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error ?? "저장할 수 없어요.");
+    if (d.ready) {
+      $("dlMsg").textContent = "";
+      const a = document.createElement("a");
+      a.href = d.url;
+      a.download = "";
+      a.rel = "noopener";
+      document.body.append(a);
+      a.click();
+      a.remove();
+      btn.disabled = false;
+      return;
+    }
+    if (d.error) throw new Error("저장 파일을 만들지 못했어요. 매장으로 문의해 주세요.");
+    $("dlMsg").textContent = `저장용 파일을 만드는 중이에요${d.percent ? ` (${d.percent}%)` : ""}. 잠시만 기다려 주세요.`;
+    if (++dlTries < 40) return void setTimeout(download, 4000);
+    throw new Error("시간이 걸리고 있어요. 잠시 뒤 다시 눌러 주세요.");
+  } catch (err) {
+    $("dlMsg").textContent = (err as Error).message;
+    btn.disabled = false;
+    dlTries = 0;
+  }
+}
+$("download").addEventListener("click", () => {
+  dlTries = 0;
+  download();
+});
 
 async function refresh() {
   try {

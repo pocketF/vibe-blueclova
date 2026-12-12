@@ -162,6 +162,12 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                   </div>
                 </div>
                 <div id="preview"></div>
+                <div id="download-box" class="hidden" style="margin-top:12px">
+                  <button class="ghost" type="button" id="download">
+                    내 휴대폰에 저장하기
+                  </button>
+                  <div class="muted" id="dlMsg" style="margin-top:6px"></div>
+                </div>
                 <div id="done-msg" class="ok hidden" style="margin-top:12px">
                   메시지가 준비됐어요. 받는 분이 카드의 QR을 찍으면 바로 보실 수 있어요. 받는 분이 열어 보기 전까지는 언제든 다시 올릴 수 있어요.
                 </div>
