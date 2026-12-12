@@ -93,6 +93,21 @@ describe("recipient page states", () => {
   });
 });
 
+describe("past the deletion date", () => {
+  it("is treated as expired even before the cleanup job runs, and is not extended by a first view", async () => {
+    const { qr, orderId, uploadToken } = await setup({ link: true, upload: true });
+    const past = Date.now() - 1000;
+    await env.DB.prepare(`UPDATE messages SET delete_at=? WHERE order_id=?`).bind(past, orderId).run();
+    expect(await (await req(`/c/${qr}`)).text()).toContain("보관 기간이 끝난 메시지예요");
+    expect(await (await open(qr)).json()).toEqual({ state: "expired" });
+    expect((await req(`/api/c/${qr}/download`)).status).toBe(404);
+    expect((await req(`/api/u/${uploadToken}/preview`)).status).toBe(410);
+    expect((await req(`/api/u/${uploadToken}/download`)).status).toBe(410);
+    const m = await env.DB.prepare(`SELECT first_viewed_at, delete_at FROM messages WHERE order_id=?`).bind(orderId).first();
+    expect(m).toEqual({ first_viewed_at: null, delete_at: past });
+  });
+});
+
 describe("playing a message", () => {
   it("page GET alone (e.g. a link preview bot) does not count as viewed; opening does, and sets deletion to +30 days", async () => {
     const { qr, orderId } = await setup({ link: true, upload: true });
@@ -174,6 +189,18 @@ describe("PIN", () => {
     for (let i = 0; i < 5; i++) await open(qr, { pin: "0000" });
     await env.DB.prepare(`UPDATE messages SET pin_locked_until=? WHERE order_id=?`).bind(Date.now() - 1, orderId).run();
     expect((await open(qr, { pin: "2468" })).status).toBe(200);
+  });
+
+  it("parallel guesses cannot exceed 5 checks per lock window", async () => {
+    const { qr, orderId } = await setup({ link: true, upload: true, pin: "2468" });
+    const guesses = Array.from({ length: 20 }, (_, i) => String(1000 + i));
+    const results = await Promise.all(guesses.map((pin) => open(qr, { pin })));
+    expect(results.filter((r) => r.status === 401).length).toBeLessThanOrEqual(4);
+    const msg = (await env.DB.prepare(`SELECT id, pin_locked_until FROM messages WHERE order_id=?`).bind(orderId).first<{ id: string; pin_locked_until: number }>())!;
+    const ev = await env.DB.prepare(`SELECT COUNT(*) n FROM events WHERE message_id=? AND type='pin.failed'`).bind(msg.id).first<{ n: number }>();
+    expect(ev!.n).toBe(5);
+    expect(msg.pin_locked_until).toBeGreaterThan(Date.now());
+    expect((await open(qr, { pin: "2468" })).status).toBe(429);
   });
 
   it("download also needs the unlock token", async () => {

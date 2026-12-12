@@ -18,6 +18,7 @@ export interface MessageRow {
   consent_version: string | null;
   consented_at: number | null;
   first_viewed_at: number | null;
+  delete_at: number | null;
   deleted_at: number | null;
   recipient_name: string;
 }
@@ -39,7 +40,7 @@ export async function findByUploadToken(db: D1Database, token: string): Promise<
   return db
     .prepare(
       `SELECT m.id, m.order_id, m.status, m.sender_name, m.recipient_label, m.text, m.pin_hash, m.current_media_id,
-              m.consent_version, m.consented_at, m.first_viewed_at, m.deleted_at, o.recipient_name
+              m.consent_version, m.consented_at, m.first_viewed_at, m.delete_at, m.deleted_at, o.recipient_name
        FROM messages m JOIN orders o ON o.id = m.order_id
        WHERE m.upload_token_hash = ?`,
     )
@@ -59,8 +60,8 @@ export async function latestPendingMedia(db: D1Database, messageId: string): Pro
 }
 
 /** 보내는 분이 더 바꿀 수 없는 이유. null이면 수정 가능. */
-export function lockReason(m: Pick<MessageRow, "status" | "first_viewed_at" | "deleted_at">): string | null {
-  if (m.deleted_at || m.status === "expired") return "보관 기간이 끝나 삭제된 메시지입니다.";
+export function lockReason(m: Pick<MessageRow, "status" | "first_viewed_at" | "deleted_at" | "delete_at">, now = Date.now()): string | null {
+  if (m.deleted_at || m.status === "expired" || (m.delete_at !== null && m.delete_at <= now)) return "보관 기간이 끝나 삭제된 메시지입니다.";
   if (m.status === "hidden") return "이 메시지는 숨김 처리되었습니다. 매장으로 문의해 주세요.";
   if (m.first_viewed_at) return "받는 분이 이미 메시지를 열어 보셔서 더 바꿀 수 없습니다.";
   return null;

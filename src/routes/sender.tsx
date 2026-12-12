@@ -191,7 +191,7 @@ senderApi.put("/:token/audio", async (c) => {
 senderApi.get("/:token/preview", async (c) => {
   const msg = await load(c);
   if (!msg) return notFound(c);
-  if (msg.deleted_at) return c.json({ error: lockReason(msg) }, 410);
+  if (msg.deleted_at || (msg.delete_at !== null && msg.delete_at <= Date.now())) return c.json({ error: lockReason(msg) }, 410);
   const media = msg.current_media_id ? await getMedia(c.env.DB, msg.current_media_id) : null;
   if (!media) return c.json({ error: "아직 올린 파일이 없습니다." }, 404);
   return c.json(await playbackFor(c.env, media, 1800));
@@ -200,7 +200,7 @@ senderApi.get("/:token/preview", async (c) => {
 senderApi.get("/:token/download", async (c) => {
   const msg = await load(c);
   if (!msg) return notFound(c);
-  if (msg.deleted_at) return c.json({ error: lockReason(msg) }, 410);
+  if (msg.deleted_at || (msg.delete_at !== null && msg.delete_at <= Date.now())) return c.json({ error: lockReason(msg) }, 410);
   const media = msg.current_media_id ? await getMedia(c.env.DB, msg.current_media_id) : null;
   if (!media) return c.json({ error: "아직 올린 파일이 없습니다." }, 404);
   return c.json(await downloadFor(c.env, media));

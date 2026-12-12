@@ -23,6 +23,7 @@ export interface CardView {
   pin_locked_until: number | null;
   current_media_id: string | null;
   first_viewed_at: number | null;
+  delete_at: number | null;
   deleted_at: number | null;
 }
 
@@ -32,7 +33,7 @@ export async function findCard(db: D1Database, qrToken: string): Promise<CardVie
     .prepare(
       `SELECT c.id AS card_id, c.status AS card_status, c.order_id, o.shipped_at,
               m.id AS message_id, m.status, m.sender_name, m.recipient_label, m.text, m.pin_hash,
-              COALESCE(m.pin_failures, 0) AS pin_failures, m.pin_locked_until, m.current_media_id, m.first_viewed_at, m.deleted_at
+              COALESCE(m.pin_failures, 0) AS pin_failures, m.pin_locked_until, m.current_media_id, m.first_viewed_at, m.delete_at, m.deleted_at
        FROM cards c
        LEFT JOIN orders o ON o.id = c.order_id
        LEFT JOIN messages m ON m.order_id = c.order_id
@@ -51,11 +52,12 @@ export type ViewState =
   | "expired"
   | "ready";
 
-export function viewState(v: CardView | null): ViewState {
+export function viewState(v: CardView | null, now = Date.now()): ViewState {
   if (!v) return "unknown";
   if (v.card_status === "void") return "void";
   if (v.card_status === "unused" || !v.message_id) return "unlinked";
-  if (v.deleted_at || v.status === "expired") return "expired";
+  // 삭제 기한이 지났으면 정리 작업이 아직 안 돌았어도 보여 주지 않습니다.
+  if (v.deleted_at || v.status === "expired" || (v.delete_at !== null && v.delete_at <= now)) return "expired";
   if (v.status === "hidden") return "hidden";
   if (!v.current_media_id) return "preparing";
   return "ready";
@@ -63,27 +65,33 @@ export function viewState(v: CardView | null): ViewState {
 
 export type PinResult = { ok: true } | { ok: false; error: string; lockedUntil?: number; remaining?: number };
 
-/** PIN 확인. 5번 틀리면 10분 잠금. 잠금 시간이 지나면 다시 5번 기회. */
+/**
+ * PIN 확인. 5번 틀리면 10분 잠금. 잠금 시간이 지나면 다시 5번 기회.
+ * 검증 전에 DB에서 "시도 1회"를 원자적으로 예약하므로, 동시에 여러 요청을 보내도
+ * 잠금 창마다 최대 5번만 검증합니다.
+ */
 export async function checkPin(db: D1Database, v: CardView, pin: string, now = Date.now()): Promise<PinResult> {
   if (!v.pin_hash || !v.message_id) return { ok: true };
-  if (v.pin_locked_until && v.pin_locked_until > now) {
-    return { ok: false, error: "비밀번호를 여러 번 틀려 잠시 잠겼어요. 10분 뒤 다시 시도해 주세요.", lockedUntil: v.pin_locked_until };
+  const reserved = await db
+    .prepare(
+      `UPDATE messages SET
+         pin_failures = CASE WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= ?1 THEN 1 ELSE pin_failures + 1 END,
+         pin_locked_until = CASE WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= ?1 THEN NULL ELSE pin_locked_until END
+       WHERE id = ?2
+         AND ((pin_locked_until IS NOT NULL AND pin_locked_until <= ?1)
+              OR (pin_locked_until IS NULL AND pin_failures < ?3))
+       RETURNING pin_failures`,
+    )
+    .bind(now, v.message_id, PIN_MAX_FAILURES)
+    .first<{ pin_failures: number }>();
+  if (!reserved) {
+    return { ok: false, error: "비밀번호를 여러 번 틀려 잠시 잠겼어요. 10분 뒤 다시 시도해 주세요.", lockedUntil: v.pin_locked_until ?? now + PIN_LOCK_MS };
   }
   if (/^\d{4}$/.test(pin) && (await verifyPin(pin, v.pin_hash))) {
     await db.prepare(`UPDATE messages SET pin_failures = 0, pin_locked_until = NULL WHERE id = ?`).bind(v.message_id).run();
     return { ok: true };
   }
-  // 동시에 여러 번 틀려도 횟수가 빠지지 않게 DB에서 바로 더합니다. 지난 잠금은 여기서 풉니다.
-  const row = await db
-    .prepare(
-      `UPDATE messages SET
-         pin_failures = CASE WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= ?1 THEN 1 ELSE pin_failures + 1 END,
-         pin_locked_until = CASE WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= ?1 THEN NULL ELSE pin_locked_until END
-       WHERE id = ?2 RETURNING pin_failures`,
-    )
-    .bind(now, v.message_id)
-    .first<{ pin_failures: number }>();
-  const failures = row?.pin_failures ?? PIN_MAX_FAILURES;
+  const failures = reserved.pin_failures;
   const locked = failures >= PIN_MAX_FAILURES;
   if (locked) {
     await db.prepare(`UPDATE messages SET pin_failures = 0, pin_locked_until = ? WHERE id = ?`).bind(now + PIN_LOCK_MS, v.message_id).run();
@@ -98,8 +106,8 @@ export async function markFirstView(db: D1Database, v: CardView, cfg: ServiceCon
   if (v.first_viewed_at || !v.message_id) return false;
   const deleteAt = computeDeleteAt({ shippedAt: v.shipped_at, firstViewedAt: now }, cfg);
   const res = await db
-    .prepare(`UPDATE messages SET first_viewed_at = ?, delete_at = ?, updated_at = ? WHERE id = ? AND first_viewed_at IS NULL AND current_media_id IS NOT NULL`)
-    .bind(now, deleteAt, now, v.message_id)
+    .prepare(`UPDATE messages SET first_viewed_at = ?, delete_at = ?, updated_at = ? WHERE id = ? AND first_viewed_at IS NULL AND current_media_id IS NOT NULL AND (delete_at IS NULL OR delete_at > ?)`)
+    .bind(now, deleteAt, now, v.message_id, now)
     .run();
   if (!res.meta.changes) return false;
   await eventStatement(db, { type: "message.first_viewed", actor: "recipient", messageId: v.message_id, orderId: v.order_id, cardId: v.card_id }, now).run();
