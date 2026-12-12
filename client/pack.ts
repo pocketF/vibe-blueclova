@@ -1,0 +1,273 @@
+/**
+ * 포장 스캔 화면 → public/assets/pack.js
+ * 송장 바코드와 카드 QR을 어떤 순서로 찍어도 둘이 모이면 자동 연결합니다.
+ * 바코드 인식: zxing-wasm(모든 휴대폰에서 같은 동작). wasm은 /assets에서 받습니다.
+ */
+import { BarcodeDetector, prepareZXingModule } from "barcode-detector/ponyfill";
+
+prepareZXingModule({
+  overrides: { locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? `/assets/${path}` : prefix + path) },
+});
+
+interface Order {
+  id: string;
+  recipientName: string;
+  trackingLast4: string | null;
+  cardCode: string | null;
+  uploaded: boolean;
+}
+
+const $ = (id: string) => document.getElementById(id)!;
+const show = (id: string, on = true) => $(id).classList.toggle("hidden", !on);
+
+let orders: Order[] = [];
+let order: Order | null = null; // 고른 주문
+let card: string | null = null; // 먼저 찍은 카드
+let replaceMode = false;
+let busy = false;
+let resetTimer: number | undefined;
+
+// ------------------------------------------------------------------ 소리·진동
+let audio: AudioContext | null = null;
+function beep(ok: boolean) {
+  try {
+    audio ??= new AudioContext();
+    const o = audio.createOscillator();
+    const g = audio.createGain();
+    o.type = ok ? "sine" : "square";
+    o.frequency.value = ok ? 1320 : 220;
+    g.gain.value = 0.15;
+    o.connect(g).connect(audio.destination);
+    o.start();
+    o.stop(audio.currentTime + (ok ? 0.12 : 0.45));
+  } catch {}
+  navigator.vibrate?.(ok ? 80 : [200, 80, 200]);
+}
+
+// ------------------------------------------------------------------ 화면
+function prompt(kind: "" | "ok" | "err" | "warn", title: string, sub = "") {
+  const p = $("prompt");
+  p.className = `prompt ${kind}`;
+  p.textContent = title;
+  if (sub) {
+    const s = document.createElement("small");
+    s.textContent = sub;
+    p.append(s);
+  }
+}
+
+function who(o: Order) {
+  return `${o.recipientName}${o.trackingLast4 ? ` · 송장 ${o.trackingLast4}` : ""}`;
+}
+
+function idle() {
+  order = null;
+  card = null;
+  replaceMode = false;
+  show("cancel", false);
+  show("replace", false);
+  prompt("", "① 송장 바코드를 찍으세요", "또는 아래 목록에서 받는 분 이름을 누르세요");
+  renderList();
+}
+
+function renderList() {
+  const ul = $("list");
+  ul.textContent = "";
+  for (const o of orders) {
+    const li = document.createElement("li");
+    if (!o.cardCode) li.classList.add("missing");
+    if (order?.id === o.id) li.classList.add("sel");
+    const left = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = o.recipientName;
+    const tr = document.createElement("div");
+    tr.className = "tr";
+    tr.textContent = o.trackingLast4 ? `송장 ····${o.trackingLast4}` : "송장 없음";
+    left.append(name, tr);
+    const st = document.createElement("div");
+    st.className = "st";
+    if (o.cardCode) {
+      st.textContent = "연결됨";
+      const b = document.createElement("b");
+      b.textContent = o.cardCode;
+      st.append(b);
+    } else st.textContent = "미연결";
+    if (!o.uploaded) {
+      const up = document.createElement("div");
+      up.className = "up";
+      up.textContent = "영상 아직";
+      st.append(up);
+    }
+    li.append(left, st);
+    li.addEventListener("click", () => selectOrder(o));
+    ul.append(li);
+  }
+}
+
+async function loadList() {
+  const res = await fetch("/api/admin/pack/list");
+  if (!res.ok) {
+    prompt("err", "목록을 불러오지 못했어요", "로그인이 풀렸다면 새로고침해 주세요.");
+    return;
+  }
+  const d = (await res.json()) as { date: string; total: number; linked: number; orders: Order[] };
+  orders = d.orders;
+  $("date").textContent = d.date.slice(5).replace("-", "/");
+  $("count").textContent = `${d.linked}/${d.total}건 연결`;
+  $("listTitle").textContent =
+    d.total === 0 ? "오늘 영상카드 주문이 없어요" : d.linked === d.total ? `오늘 영상카드 ${d.total}건 모두 연결됨 ✓` : `오늘 영상카드 ${d.total}건 · 남은 ${d.total - d.linked}건`;
+  renderList();
+}
+
+// ------------------------------------------------------------------ 흐름
+function selectOrder(o: Order) {
+  clearTimeout(resetTimer);
+  order = o;
+  show("cancel", true);
+  renderList();
+  if (o.cardCode && !replaceMode) {
+    show("replace", true);
+    prompt("warn", `이미 카드가 연결된 주문이에요`, `${who(o)} · 카드 ${o.cardCode}. 카드가 망가졌다면 "카드 바꾸기"`);
+    beep(false);
+    return;
+  }
+  show("replace", false);
+  if (card) return link();
+  prompt("", "② 카드 QR을 찍으세요", who(o));
+  beep(true);
+}
+
+async function onTracking(value: string) {
+  const res = await fetch("/api/admin/pack/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tracking: value }) });
+  const d = await res.json();
+  if (!res.ok) {
+    beep(false);
+    prompt("err", d.error ?? "송장을 찾지 못했어요", "영상카드 주문이 아니면 카드를 넣지 마세요.");
+    order = null;
+    renderList();
+    return;
+  }
+  const o = orders.find((x) => x.id === d.order.id) ?? (d.order as Order);
+  selectOrder(o);
+}
+
+function onCard(value: string) {
+  card = value;
+  if (order && (!order.cardCode || replaceMode)) return link();
+  beep(true);
+  show("cancel", true);
+  prompt("", "카드를 읽었어요. 이제 송장 바코드를 찍으세요", "또는 목록에서 받는 분 이름을 누르세요");
+}
+
+async function link() {
+  if (!order || !card) return;
+  const res = await fetch("/api/admin/pack/link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ orderId: order.id, card, replace: replaceMode }),
+  });
+  const d = await res.json();
+  const o = order;
+  card = null;
+  if (res.ok && d.ok) {
+    beep(true);
+    prompt("ok", `연결 완료 ✓ ${o.recipientName}`, d.replaced ? `카드 ${d.replaced} → ${d.cardCode}로 바꿨어요` : `카드 ${d.cardCode}`);
+    order = null;
+    replaceMode = false;
+    show("replace", false);
+    show("cancel", false);
+    await loadList();
+    resetTimer = window.setTimeout(idle, 2500);
+    return;
+  }
+  beep(false);
+  if (d.code === "already_linked") {
+    show("replace", true);
+    prompt("warn", "이미 카드가 연결된 주문이에요", `${who(o)} · ${d.error}`);
+    return;
+  }
+  // 카드 문제: 주문은 그대로 두고 다른 카드를 찍게 합니다.
+  prompt("err", d.error ?? "연결하지 못했어요", `${who(o)} · 다른 카드를 찍으세요`);
+}
+
+const looksLikeCard = (v: string) => /\/c\/[A-Za-z0-9_-]{22}/.test(v) || /^[A-Za-z0-9_-]{22}$/.test(v) || /^[2-9A-Z]{4}-?[2-9A-Z]{4}$/i.test(v.trim());
+
+let last = "";
+let lastAt = 0;
+async function handle(value: string) {
+  const v = value.trim();
+  const now = Date.now();
+  if (busy || (v === last && now - lastAt < 3000)) return;
+  last = v;
+  lastAt = now;
+  busy = true;
+  clearTimeout(resetTimer);
+  try {
+    if (looksLikeCard(v)) await Promise.resolve(onCard(v));
+    else await onTracking(v);
+  } catch {
+    beep(false);
+    prompt("err", "연결이 끊겼어요", "인터넷 연결을 확인하고 다시 찍어 주세요.");
+  } finally {
+    busy = false;
+  }
+}
+
+// ------------------------------------------------------------------ 카메라
+async function startCamera() {
+  const video = $("video") as HTMLVideoElement;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    video.srcObject = stream;
+    await video.play();
+  } catch {
+    prompt("err", "카메라를 켜지 못했어요", "브라우저 설정에서 카메라를 허용하거나, '코드 직접 입력'을 쓰세요.");
+    return;
+  }
+  show("camOff", false);
+  const detector = new BarcodeDetector({ formats: ["qr_code", "code_128", "code_39", "code_93", "ean_13", "itf", "codabar"] });
+  const tick = async () => {
+    if (video.readyState >= 2 && !busy) {
+      try {
+        const found = await detector.detect(video);
+        if (found[0]?.rawValue) await handle(found[0].rawValue);
+      } catch {}
+    }
+    setTimeout(tick, 200);
+  };
+  tick();
+}
+
+// ------------------------------------------------------------------ 버튼
+$("camStart").addEventListener("click", () => {
+  audio ??= new AudioContext(); // iOS는 사용자 동작 안에서 소리를 켜야 함
+  startCamera();
+});
+$("cancel").addEventListener("click", idle);
+$("replace").addEventListener("click", () => {
+  replaceMode = true;
+  show("replace", false);
+  prompt("warn", "새 카드 QR을 찍으세요", order ? `${who(order)} · 이전 카드 ${order.cardCode}는 바로 못 쓰게 돼요` : "");
+});
+$("manualBtn").addEventListener("click", () => {
+  show("manual", true);
+  ($("manualInput") as HTMLInputElement).focus();
+});
+$("manual").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("manualInput") as HTMLInputElement;
+  const v = input.value.trim();
+  input.value = "";
+  if (v) {
+    last = "";
+    handle(v);
+  }
+});
+
+idle();
+loadList();
+setInterval(() => !order && !card && loadList(), 30000);

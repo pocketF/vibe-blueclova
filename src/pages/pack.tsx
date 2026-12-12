@@ -1,0 +1,89 @@
+const css = `
+*{box-sizing:border-box}html,body{margin:0;background:#101814;color:#f2f5f3;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;-webkit-text-size-adjust:100%}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#18241e;position:sticky;top:0;z-index:5}
+header a{color:#9fb8aa;text-decoration:none;font-size:14px}header .count{margin-left:auto;font-weight:800;font-size:18px}
+header .count small{font-weight:400;font-size:12px;color:#9fb8aa;margin-right:6px}
+.prompt{margin:10px 12px;border-radius:14px;padding:14px 16px;font-size:20px;font-weight:800;line-height:1.35;background:#24493a}
+.prompt small{display:block;font-size:15px;font-weight:500;opacity:.9;margin-top:4px}
+.prompt.ok{background:#1f8a4c}.prompt.err{background:#c0392b}.prompt.warn{background:#b7791f}
+.cam{position:relative;margin:0 12px;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.cam .frame{position:absolute;inset:18% 12%;border:3px solid rgba(255,255,255,.75);border-radius:12px}
+.cam .off{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#cfd8d3;font-size:15px;text-align:center;padding:16px}
+.row{display:flex;gap:8px;margin:10px 12px}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 12px;flex:1;background:#2c3a33;color:#f2f5f3}
+button.primary{background:#3f8f67}button.danger{background:#c0392b}
+.hidden{display:none!important}
+ul{list-style:none;margin:6px 12px 40px;padding:0}
+li{display:flex;align-items:center;gap:10px;padding:13px 12px;border-radius:12px;background:#1a2620;margin-bottom:6px}
+li.missing{background:#3a1f1f}li.sel{outline:3px solid #f1c40f}
+li .name{font-weight:800;font-size:17px}li .tr{color:#9fb8aa;font-family:ui-monospace,Menlo,monospace;font-size:14px}
+li .st{margin-left:auto;text-align:right;font-size:13px}li .st b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:14px;color:#7ee2a8}
+li .up{font-size:11px;color:#f5c26b}
+h2{font-size:14px;color:#9fb8aa;margin:16px 14px 4px;font-weight:600}
+.manual{margin:0 12px;display:flex;gap:8px}.manual input{flex:2;font-size:18px;padding:12px;border-radius:12px;border:0;text-transform:uppercase}
+`;
+
+export function PackPage(props: { staff: string }) {
+  return (
+    <html lang="ko">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        <meta name="robots" content="noindex, nofollow" />
+        <meta name="theme-color" content="#18241e" />
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <link rel="manifest" href="/assets/pack.webmanifest" />
+        <title>포장 스캔 · blueclova</title>
+        <style dangerouslySetInnerHTML={{ __html: css }} />
+      </head>
+      <body>
+        <header>
+          <a href="/admin/orders">← 관리</a>
+          <strong>포장 스캔</strong>
+          <span class="count">
+            <small id="date"></small>
+            <span id="count">…</span>
+          </span>
+        </header>
+
+        <div class="prompt" id="prompt">
+          준비 중…
+        </div>
+
+        <div class="cam" id="cam">
+          <video id="video" playsinline muted></video>
+          <div class="frame"></div>
+          <div class="off" id="camOff">
+            <div>카메라를 켜면 송장 바코드와 카드 QR을 차례로 찍을 수 있어요.</div>
+            <button class="primary" type="button" id="camStart" style="flex:none;padding:14px 28px">
+              카메라 켜기
+            </button>
+          </div>
+        </div>
+
+        <div class="row">
+          <button type="button" id="cancel" class="hidden">
+            처음부터
+          </button>
+          <button type="button" id="replace" class="danger hidden">
+            카드 바꾸기
+          </button>
+          <button type="button" id="manualBtn">
+            코드 직접 입력
+          </button>
+        </div>
+        <form class="manual hidden" id="manual">
+          <input id="manualInput" placeholder="송장번호 또는 카드 코드" autocomplete="off" autocapitalize="characters" />
+          <button class="primary" type="submit">
+            확인
+          </button>
+        </form>
+
+        <h2 id="listTitle">오늘 영상카드</h2>
+        <ul id="list"></ul>
+        <script src="/assets/pack.js" defer data-staff={props.staff}></script>
+      </body>
+    </html>
+  );
+}

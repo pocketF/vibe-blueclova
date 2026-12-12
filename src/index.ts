@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { secureHeaders } from "hono/secure-headers";
 import { requireStaff } from "./auth/access";
+import { sameOriginWrites } from "./auth/origin";
+import { packApi } from "./routes/pack";
 import { loadConfig } from "./config";
 import { StreamConfigError } from "./stream/client";
 import type { AppBindings } from "./env";
@@ -28,7 +30,8 @@ app.use("*", async (c, next) => {
 app.get("/api/health", (c) => c.json({ ok: true }));
 
 const admin = new Hono<AppBindings>();
-admin.use("*", requireStaff);
+admin.use("*", requireStaff, sameOriginWrites);
+admin.route("/pack", packApi);
 
 admin.get("/me", (c) => {
   const cfg = loadConfig(c.env);
