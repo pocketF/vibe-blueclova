@@ -22,15 +22,20 @@ export async function verifyPath(secret: string, path: string, exp: string | und
 }
 
 /** 비밀번호를 맞힌 받는 분 브라우저에 주는 잠금 해제 표(12시간). */
-export async function signUnlock(secret: string, messageId: string, ttlSeconds = 12 * 3600, now = Date.now()): Promise<string> {
+/**
+ * 비밀번호를 한 번 맞힌 휴대폰에 주는 열람 토큰. 같은 휴대폰에서는 다시 묻지 않도록
+ * 보관 기간 내내 유효하게 발급합니다. 서명에 현재 비밀번호 해시가 들어가므로
+ * 비밀번호가 바뀌면 이전 토큰은 무효가 됩니다. 메시지가 삭제되면 열람 자체가 막힙니다.
+ */
+export async function signUnlock(secret: string, messageId: string, pinHash: string, ttlSeconds: number, now = Date.now()): Promise<string> {
   const exp = Math.floor(now / 1000) + ttlSeconds;
-  return `${exp}.${await mac(secret, `unlock|${messageId}|${exp}`)}`;
+  return `${exp}.${await mac(secret, `unlock2|${messageId}|${exp}|${pinHash}`)}`;
 }
 
-export async function verifyUnlock(secret: string, messageId: string, value: string | undefined | null, now = Date.now()): Promise<boolean> {
+export async function verifyUnlock(secret: string, messageId: string, pinHash: string, value: string | undefined | null, now = Date.now()): Promise<boolean> {
   const [exp, sig] = (value ?? "").split(".");
-  if (!exp || !sig || !/^\d+$/.test(exp) || Number(exp) < Math.floor(now / 1000)) return false;
-  return timingSafeEqual(await mac(secret, `unlock|${messageId}|${exp}`), sig);
+  if (!exp || !sig || !/^\d{1,12}$/.test(exp) || Number(exp) < Math.floor(now / 1000)) return false;
+  return timingSafeEqual(await mac(secret, `unlock2|${messageId}|${exp}|${pinHash}`), sig);
 }
 
 /**
