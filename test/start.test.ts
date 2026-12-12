@@ -111,6 +111,31 @@ describe("고정 링크 /start", () => {
     expect(results.filter((r) => !r.ok && r.reason === "locked").length).toBeGreaterThanOrEqual(12 - ORDER_MAX_FAILURES);
   });
 
+  it("막힌 IP의 시도는 다른 주문번호의 횟수를 쓰지 않습니다", async () => {
+    const o = await newOrder();
+    const now = Date.now();
+    for (let i = 0; i < IP_MAX_FAILURES; i++) {
+      await verifyBuyer(env.DB, { orderNo: `Y-${i}-${seq}`, phone: "01011112222", ipHash: "ip-blocked" }, env.DATA_KEY, now + i);
+    }
+    for (let i = 0; i < ORDER_MAX_FAILURES + 1; i++) {
+      expect(await verifyBuyer(env.DB, { orderNo: o.orderNo, phone: "01099999999", ipHash: "ip-blocked" }, env.DATA_KEY, now + 100 + i)).toEqual({ ok: false, reason: "locked" });
+    }
+    expect(await env.DB.prepare(`SELECT 1 FROM verify_attempts WHERE key = ?`).bind(`o:${o.orderNo.replace("-", "")}`).first()).toBeNull();
+    const buyer = await verifyBuyer(env.DB, { orderNo: o.orderNo, phone: "01022223333", ipHash: "ip-buyer" }, env.DATA_KEY, now + 200);
+    expect(buyer.ok).toBe(true);
+  });
+
+  it("잠긴 주문번호에 대한 시도는 IP 횟수를 쓰지 않습니다", async () => {
+    const o = await newOrder();
+    const now = Date.now();
+    for (let i = 0; i < ORDER_MAX_FAILURES; i++) {
+      await verifyBuyer(env.DB, { orderNo: o.orderNo, phone: "01099999999", ipHash: `ip-x${i}` }, env.DATA_KEY, now + i);
+    }
+    for (let i = 0; i < 3; i++) await verifyBuyer(env.DB, { orderNo: o.orderNo, phone: "01099999999", ipHash: "ip-late" }, env.DATA_KEY, now + 10 + i);
+    const row = await env.DB.prepare(`SELECT failures FROM verify_attempts WHERE key = 'ip:ip-late'`).first<{ failures: number }>();
+    expect(row!.failures).toBe(0);
+  });
+
   it("맞게 확인하면 IP 시도 횟수에서 빼 줍니다", async () => {
     const o = await newOrder();
     const now = Date.now();

@@ -47,6 +47,10 @@ function reserveStatement(db: D1Database, key: string, max: number, windowMs: nu
     .bind(key, now, windowMs, max, lockMs);
 }
 
+function refundStatement(db: D1Database, key: string): D1PreparedStatement {
+  return db.prepare(`UPDATE verify_attempts SET failures = max(failures - 1, 0) WHERE key = ?`).bind(key);
+}
+
 export async function verifyBuyer(
   db: D1Database,
   input: { orderNo: string; phone: string; ipHash: string },
@@ -59,11 +63,15 @@ export async function verifyBuyer(
 
   const orderKey = `o:${orderNo}`;
   const ipKey = `ip:${input.ipHash}`;
-  const reserved = await db.batch<{ locked_until: number | null }>([
-    reserveStatement(db, orderKey, ORDER_MAX_FAILURES, ORDER_WINDOW_MS, ORDER_LOCK_MS, now),
-    reserveStatement(db, ipKey, IP_MAX_FAILURES, IP_WINDOW_MS, IP_LOCK_MS, now),
-  ]);
-  if (reserved.some((r) => (r.results[0]?.locked_until ?? 0) > now)) return { ok: false, reason: "locked" };
+  // IP를 먼저 예약합니다. 막힌 IP는 주문번호 쪽 횟수를 쓰지 못하게(남의 주문을 잠그는 데 쓰이지 않게) 여기서 끝냅니다.
+  const ipLock = await reserveStatement(db, ipKey, IP_MAX_FAILURES, IP_WINDOW_MS, IP_LOCK_MS, now).first<number | null>("locked_until");
+  if ((ipLock ?? 0) > now) return { ok: false, reason: "locked" };
+  const orderLock = await reserveStatement(db, orderKey, ORDER_MAX_FAILURES, ORDER_WINDOW_MS, ORDER_LOCK_MS, now).first<number | null>("locked_until");
+  if ((orderLock ?? 0) > now) {
+    // 이미 잠긴 주문번호에 대한 시도는 확인하지 않았으므로 IP 횟수는 돌려줍니다.
+    await refundStatement(db, ipKey).run();
+    return { ok: false, reason: "locked" };
+  }
 
   const { results } = await db
     .prepare(
@@ -89,7 +97,7 @@ export async function verifyBuyer(
 
   await db.batch([
     db.prepare(`DELETE FROM verify_attempts WHERE key = ?`).bind(orderKey),
-    db.prepare(`UPDATE verify_attempts SET failures = max(failures - 1, 0) WHERE key = ?`).bind(ipKey),
+    refundStatement(db, ipKey),
     eventStatement(db, { type: "start.verified", actor: "sender", orderId: row.order_id, messageId: row.message_id }, now),
   ]);
   return { ok: true, orderId: row.order_id, messageId: row.message_id, tokenHash: row.upload_token_hash };
