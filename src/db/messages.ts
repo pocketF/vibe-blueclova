@@ -35,17 +35,31 @@ export interface MediaRow {
   created_at: number;
 }
 
+const MESSAGE_COLUMNS = `m.id, m.order_id, m.status, m.sender_name, m.recipient_label, m.text, m.pin_hash, m.current_media_id,
+              m.consent_version, m.consented_at, m.first_viewed_at, m.delete_at, m.deleted_at, o.recipient_name`;
+
 export async function findByUploadToken(db: D1Database, token: string): Promise<MessageRow | null> {
   if (!TOKEN_PATTERN.test(token)) return null;
   return db
     .prepare(
-      `SELECT m.id, m.order_id, m.status, m.sender_name, m.recipient_label, m.text, m.pin_hash, m.current_media_id,
-              m.consent_version, m.consented_at, m.first_viewed_at, m.delete_at, m.deleted_at, o.recipient_name
+      `SELECT ${MESSAGE_COLUMNS}
        FROM messages m JOIN orders o ON o.id = m.order_id
        WHERE m.upload_token_hash = ?`,
     )
     .bind(await sha256Hex(token))
     .first<MessageRow>();
+}
+
+/** 고정 링크 확인용: 메시지 ID로 찾고, 서명 확인에 쓰는 현재 업로드 토큰 해시도 함께 돌려줍니다. */
+export async function findByMessageId(db: D1Database, id: string): Promise<(MessageRow & { upload_token_hash: string }) | null> {
+  return db
+    .prepare(
+      `SELECT ${MESSAGE_COLUMNS}, m.upload_token_hash
+       FROM messages m JOIN orders o ON o.id = m.order_id
+       WHERE m.id = ?`,
+    )
+    .bind(id)
+    .first<MessageRow & { upload_token_hash: string }>();
 }
 
 export async function getMedia(db: D1Database, id: string): Promise<MediaRow | null> {

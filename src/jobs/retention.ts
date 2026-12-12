@@ -14,6 +14,7 @@ import { unseal } from "../lib/sealed";
 import { kstDate } from "../lib/time";
 import { deleteMediaFile } from "../media";
 import { smsSender, type SmsSender } from "../sms";
+import { pruneVerifyAttempts } from "../db/start";
 
 const DAY = 86_400_000;
 /** 이보다 오래 업로드·변환 중인 파일은 버려진 것으로 봅니다. */
@@ -46,6 +47,10 @@ export async function runRetention(
   await sendDeletionNotices(env, sms, now, limits.notices, report);
   await expireMessages(env, now, limits.messages, report);
   await sweepMedia(env, now, limits.media, report);
+  await pruneVerifyAttempts(env.DB, now).catch((e) => {
+    report.errors++;
+    console.error("확인 시도 기록 청소 실패", e);
+  });
   return report;
 }
 
