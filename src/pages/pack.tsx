@@ -56,7 +56,7 @@ export function PackPage(props: { staff: string; api?: string; backHref?: string
           <video id="video" playsinline muted></video>
           <div class="frame"></div>
           <div class="off" id="camOff">
-            <div>카메라를 켜면 송장 바코드와 카드 QR을 차례로 찍을 수 있어요.</div>
+            <div id="camMsg">카메라를 켜면 송장 바코드와 카드 QR을 차례로 찍을 수 있어요. 한 번 켜면 계속 켜져 있어요.</div>
             <button class="primary" type="button" id="camStart" style="flex:none;padding:14px 28px">
               카메라 켜기
             </button>
