@@ -140,6 +140,23 @@ describe("playing a message", () => {
     expect(r.status).toBe(409);
   });
 
+  it("a replacement that lands between reading the card and the first view is not locked in unseen", async () => {
+    const { qr, orderId, uploadToken } = await setup({ link: true, upload: true });
+    const { findCard, markFirstView } = await import("../src/db/recipient");
+    const { loadConfig } = await import("../src/config");
+    const stale = (await findCard(env.DB, qr))!;
+    await req(`/api/u/${uploadToken}/audio`, { method: "PUT", headers: { "Content-Type": "audio/mp4", "Content-Length": "100" }, body: new Uint8Array(100) });
+    expect(await markFirstView(env.DB, stale, loadConfig(env))).toBe(false);
+    const before = await env.DB.prepare(`SELECT first_viewed_at, current_media_id FROM messages WHERE order_id=?`).bind(orderId).first<{ first_viewed_at: number | null; current_media_id: string }>();
+    expect(before!.first_viewed_at).toBeNull();
+    // 실제 열기는 최신 파일로 확정하고 그 파일에 서명
+    const res = await (await open(qr)).json<{ playback: { src: string } }>();
+    expect(res.playback.src).toContain(before!.current_media_id);
+    const after = await env.DB.prepare(`SELECT first_viewed_at, current_media_id FROM messages WHERE order_id=?`).bind(orderId).first<{ first_viewed_at: number | null; current_media_id: string }>();
+    expect(after!.first_viewed_at).not.toBeNull();
+    expect(after!.current_media_id).toBe(before!.current_media_id);
+  });
+
   it("video playback is a signed Stream iframe", async () => {
     const { qr, orderId } = await setup({ link: true });
     const msg = (await env.DB.prepare(`SELECT id FROM messages WHERE order_id=?`).bind(orderId).first<{ id: string }>())!;

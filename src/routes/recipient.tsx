@@ -51,16 +51,26 @@ async function authorize(c: Ctx, v: CardView, pin: string | undefined) {
 }
 
 recipientApi.post("/:qr/open", async (c) => {
-  const v = await findCard(c.env.DB, c.req.param("qr"));
-  const state = viewState(v);
+  const qr = c.req.param("qr");
+  let v = await findCard(c.env.DB, qr);
+  let state = viewState(v);
   if (state !== "ready") return c.json({ state }, state === "unknown" ? 404 : 409);
   const body = await c.req.json<{ pin?: unknown }>().catch(() => ({}) as { pin?: unknown });
   const auth = await authorize(c, v!, typeof body.pin === "string" ? body.pin : undefined);
   if (!auth.ok) return c.json(auth.body, auth.status);
+  // 재생할 파일을 먼저 확정(첫 열람 기록 = 교체 잠금)한 뒤 그 파일에 서명합니다.
+  // 그 사이 보내는 분의 교체가 끝났다면 최신 상태를 다시 읽어 그 파일로 확정합니다.
+  const cfg = loadConfig(c.env);
+  for (let i = 0; !v!.first_viewed_at; i++) {
+    if (await markFirstView(c.env.DB, v!, cfg)) break;
+    if (i >= 3) return c.json({ state: "preparing" }, 409);
+    v = await findCard(c.env.DB, qr);
+    state = viewState(v);
+    if (state !== "ready") return c.json({ state }, 409);
+  }
   const media = await getMedia(c.env.DB, v!.current_media_id!);
   if (!media) return c.json({ state: "preparing" }, 409);
   const playback = await playbackFor(c.env, media, 3600);
-  await markFirstView(c.env.DB, v!, loadConfig(c.env));
   return c.json({
     state,
     senderName: v!.sender_name,

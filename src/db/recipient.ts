@@ -102,12 +102,13 @@ export async function checkPin(db: D1Database, v: CardView, pin: string, now = D
 }
 
 /** 처음 재생: 보관 기한을 "첫 재생 + 30일"로 정합니다. 이미 열린 메시지는 그대로. */
+/** 첫 열람 기록. 읽어 둔 current_media_id가 그대로일 때만 기록합니다(그 사이 교체됐다면 false). */
 export async function markFirstView(db: D1Database, v: CardView, cfg: ServiceConfig, now = Date.now()): Promise<boolean> {
   if (v.first_viewed_at || !v.message_id) return false;
   const deleteAt = computeDeleteAt({ shippedAt: v.shipped_at, firstViewedAt: now }, cfg);
   const res = await db
-    .prepare(`UPDATE messages SET first_viewed_at = ?, delete_at = ?, updated_at = ? WHERE id = ? AND first_viewed_at IS NULL AND current_media_id IS NOT NULL AND (delete_at IS NULL OR delete_at > ?)`)
-    .bind(now, deleteAt, now, v.message_id, now)
+    .prepare(`UPDATE messages SET first_viewed_at = ?, delete_at = ?, updated_at = ? WHERE id = ? AND first_viewed_at IS NULL AND current_media_id = ? AND (delete_at IS NULL OR delete_at > ?)`)
+    .bind(now, deleteAt, now, v.message_id, v.current_media_id, now)
     .run();
   if (!res.meta.changes) return false;
   await eventStatement(db, { type: "message.first_viewed", actor: "recipient", messageId: v.message_id, orderId: v.order_id, cardId: v.card_id }, now).run();
