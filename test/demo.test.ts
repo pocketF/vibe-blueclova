@@ -212,6 +212,22 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect((await req("/demo/r/AAAAAAAAAAAAAAAAAAAAAA")).status).toBe(404);
   });
 
+  it("결과 화면에서 시범 카드 스티커를 라벨 크기로 시험 인쇄할 수 있습니다", async () => {
+    const raw = await postRaw({ phone: "010-1234-5678" });
+    const loc = raw.headers.get("Location")!;
+    const page = await (await req(loc)).text();
+    expect(page).toContain(`href="${loc}/label"`);
+    const code = page.match(/id="cardCode">([^<]+)</)![1]!;
+    const label = await req(`${loc}/label`);
+    expect(label.status).toBe(200);
+    const html = await label.text();
+    expect(html).toContain("@page{size:40mm 30mm");
+    expect(html).toContain(code.replace("-", "<br/>"));
+    expect(await (await req(`${loc}/label?w=50&h=30`)).text()).toContain("@page{size:50mm 30mm");
+    expect((await req("/demo/r/AAAAAAAAAAAAAAAAAAAAAA/label")).status).toBe(404);
+    expect((await req(`${loc}/label`, undefined, { ...onEnv, DEMO_ORDERS: undefined } as Env)).status).toBe(404);
+  });
+
   it("휴대폰 번호가 틀리면 만들지 않고 알려 줍니다", async () => {
     const res = await post({ phone: "12345" });
     expect(res.status).toBe(400);

@@ -1,27 +1,27 @@
 const css = `
-*{box-sizing:border-box}html,body{margin:0;background:#101814;color:#f2f5f3;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;-webkit-text-size-adjust:100%}
-header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#18241e;position:sticky;top:0;z-index:5}
-header a{color:#9fb8aa;text-decoration:none;font-size:14px}header .count{margin-left:auto;font-weight:800;font-size:18px}
-header .count small{font-weight:400;font-size:12px;color:#9fb8aa;margin-right:6px}
-.prompt{margin:10px 12px;border-radius:14px;padding:14px 16px;font-size:20px;font-weight:800;line-height:1.35;background:#24493a}
+*{box-sizing:border-box}html,body{margin:0;background:#fff;color:#191f28;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;-webkit-text-size-adjust:100%}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;background:#fff;border-bottom:1px solid #e5e8eb;position:sticky;top:0;z-index:5}
+header a{color:#6b7684;text-decoration:none;font-size:14px}header .count{margin-left:auto;font-weight:800;font-size:18px}
+header .count small{font-weight:400;font-size:12px;color:#8b95a1;margin-right:6px}
+.prompt{margin:10px 12px;border-radius:16px;padding:14px 16px;font-size:20px;font-weight:800;line-height:1.35;background:#3182f6;color:#fff}
 .prompt small{display:block;font-size:15px;font-weight:500;opacity:.9;margin-top:4px}
-.prompt.ok{background:#1f8a4c}.prompt.err{background:#c0392b}.prompt.warn{background:#b7791f}
-.cam{position:relative;margin:0 12px;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3}
+.prompt.ok{background:#03b26c}.prompt.err{background:#f04452}.prompt.warn{background:#ff9f00}
+.cam{position:relative;margin:0 12px;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:4/3}
 .cam video{width:100%;height:100%;object-fit:cover;display:block}
 .cam .frame{position:absolute;inset:18% 12%;border:3px solid rgba(255,255,255,.75);border-radius:12px}
-.cam .off{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#cfd8d3;font-size:15px;text-align:center;padding:16px}
+.cam .off{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:#d1d6db;font-size:15px;text-align:center;padding:16px}
 .row{display:flex;gap:8px;margin:10px 12px}
-button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 12px;flex:1;background:#2c3a33;color:#f2f5f3}
-button.primary{background:#3f8f67}button.danger{background:#c0392b}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:14px 12px;flex:1;background:#f2f4f6;color:#4e5968}
+button.primary{background:#3182f6;color:#fff}button.danger{background:#f04452;color:#fff}
 .hidden{display:none!important}
 ul{list-style:none;margin:6px 12px 40px;padding:0}
-li{display:flex;align-items:center;gap:10px;padding:13px 12px;border-radius:12px;background:#1a2620;margin-bottom:6px}
-li.missing{background:#3a1f1f}li.sel{outline:3px solid #f1c40f}
-li .name{font-weight:800;font-size:17px}li .tr{color:#9fb8aa;font-family:ui-monospace,Menlo,monospace;font-size:14px}
-li .st{margin-left:auto;text-align:right;font-size:13px}li .st b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:14px;color:#7ee2a8}
-li .up{font-size:11px;color:#f5c26b}
-h2{font-size:14px;color:#9fb8aa;margin:16px 14px 4px;font-weight:600}
-.manual{margin:0 12px;display:flex;gap:8px}.manual input{flex:2;font-size:18px;padding:12px;border-radius:12px;border:0;text-transform:uppercase}
+li{display:flex;align-items:center;gap:10px;padding:13px 12px;border-radius:16px;background:#fff;border:1px solid #f2f4f6;box-shadow:0 2px 12px rgba(0,0,0,.05);margin-bottom:8px}
+li.missing{border-color:#ffd4d8;background:#fff0f1}li.sel{outline:3px solid #3182f6}
+li .name{font-weight:800;font-size:17px}li .tr{color:#8b95a1;font-family:ui-monospace,Menlo,monospace;font-size:14px}
+li .st{margin-left:auto;text-align:right;font-size:13px;color:#4e5968}li .st b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:14px;color:#03b26c}
+li .up{font-size:11px;color:#f08c00}
+h2{font-size:14px;color:#6b7684;margin:16px 14px 4px;font-weight:600}
+.manual{margin:0 12px;display:flex;gap:8px}.manual input{flex:2;font-size:18px;padding:12px;border-radius:12px;border:1px solid #e5e8eb;background:#f9fafb;color:#191f28;text-transform:uppercase}
 `;
 
 /** api·backHref: 시험 사이트의 /demo/pack은 로그인 없는 시범용 API를 씁니다. */
@@ -32,7 +32,7 @@ export function PackPage(props: { staff: string; api?: string; backHref?: string
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="robots" content="noindex, nofollow" />
-        <meta name="theme-color" content="#18241e" />
+        <meta name="theme-color" content="#ffffff" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <link rel="manifest" href="/assets/pack.webmanifest" />
         <title>포장 스캔 · 영상카드</title>

@@ -23,6 +23,7 @@ import { sha256Hex } from "../lib/hash";
 import { randomToken } from "../lib/random";
 import { computeDeleteAt } from "../lib/retention";
 import { DemoFormPage, DemoResultPage } from "../pages/demo";
+import { LabelsPrintPage, parseLabelSize } from "../pages/labels";
 
 /** 하루(한국 날짜)에 만들 수 있는 시범 주문 수. 시험 사이트라도 무한히 쌓이지 않게 막습니다. */
 export const DEMO_DAILY_LIMIT = 30;
@@ -174,9 +175,31 @@ demoPages.get("/r/:key", async (c) => {
       trackingNo={trackingShown}
       trackingQrSvg={generated ? qrSvg(t) : null}
       cardCode={card.short_code}
+      labelUrl={`/demo/r/${key}/label`}
       qrUrl={qrUrl}
       qrSvg={qrSvg(qrUrl)}
       progress={{ uploaded: !!row.has_media, packed: row.shipped_at !== null, viewed: row.first_viewed_at !== null }}
     />,
+  );
+});
+
+/**
+ * 시범 카드 1장을 라벨 프린터(Xprinter, 40x30mm)로 시험 인쇄하는 화면.
+ * 관리 화면의 "인쇄하기"와 같은 라벨 화면을 씁니다. ?w=&h=(mm)로 크기를 바꿀 수 있어요.
+ */
+demoPages.get("/r/:key/label", async (c) => {
+  const key = c.req.param("key");
+  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const actor = await demoActor(key);
+  const card = await c.env.DB.prepare(
+    `SELECT c.qr_token, c.short_code FROM cards c JOIN card_batches b ON b.id = c.batch_id WHERE b.created_by = ? ORDER BY c.created_at LIMIT 1`,
+  )
+    .bind(actor)
+    .first<{ qr_token: string; short_code: string }>();
+  if (!card) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const base = c.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
+  c.header("Cache-Control", "no-store");
+  return c.html(
+    <LabelsPrintPage cards={[{ url: cardUrl(base, card.qr_token), code: card.short_code }]} size={parseLabelSize(c.req.query("w"), c.req.query("h"))} brand={loadConfig(c.env).brandName} />,
   );
 });

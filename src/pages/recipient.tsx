@@ -3,24 +3,24 @@ import type { ViewState } from "../db/recipient";
 
 const css = `
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#2a2a2a;background:linear-gradient(180deg,#f6f1ea 0%,#efe7dc 100%);line-height:1.6}
+body{margin:0;min-height:100vh;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#191f28;background:#fff;line-height:1.6}
 main{max-width:560px;margin:0 auto;padding:28px 18px 40px}
-.brand{text-align:center;font-size:12px;letter-spacing:.24em;color:#8a7a68;font-weight:700}
-.to{text-align:center;font-size:15px;color:#7b6a58;margin:22px 0 2px}
+.brand{text-align:center;font-size:12px;letter-spacing:.24em;color:#3182f6;font-weight:700}
+.to{text-align:center;font-size:15px;color:#4e5968;margin:22px 0 2px}
 h1{text-align:center;font-size:23px;line-height:1.4;margin:0 0 8px;font-weight:700}
-.text{text-align:center;font-size:17px;color:#4a4036;margin:0 0 20px;white-space:pre-wrap;word-break:keep-all}
-.player{position:relative;padding-top:56.25%;border-radius:16px;overflow:hidden;background:#1d1d1d;box-shadow:0 8px 24px rgba(60,40,20,.15)}
+.text{text-align:center;font-size:17px;color:#333d4b;margin:0 0 20px;white-space:pre-wrap;word-break:keep-all}
+.player{position:relative;padding-top:56.25%;border-radius:16px;overflow:hidden;background:#1d1d1d;box-shadow:0 2px 16px rgba(0,0,0,.08)}
 .player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
-.audio{background:#fff;border-radius:16px;padding:22px 16px;box-shadow:0 8px 24px rgba(60,40,20,.10);text-align:center}
+.audio{background:#fff;border-radius:16px;padding:22px 16px;box-shadow:0 2px 16px rgba(0,0,0,.06);border:1px solid #f2f4f6;text-align:center}
 .audio .icon{font-size:40px}.audio audio{width:100%;margin-top:10px}
-.box{background:#fff;border-radius:16px;padding:22px;box-shadow:0 4px 16px rgba(60,40,20,.08);text-align:center}
-.box h1{margin-top:6px}.box p{margin:6px 0 0;color:#6f6255}
-.pin input{font-size:28px;letter-spacing:.5em;text-align:center;width:100%;max-width:220px;padding:10px;border:1px solid #d9cfc3;border-radius:12px;margin:14px 0 10px}
-button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px 18px;cursor:pointer;background:#5b4636;color:#fff;width:100%;max-width:320px}
-button.soft{background:#fff;color:#5b4636;border:1px solid #d9cfc3}
-.err{color:#b03030;font-size:14px;margin-top:8px;min-height:1em}
-.actions{text-align:center;margin-top:18px}.note{text-align:center;color:#8f8173;font-size:13px;margin-top:22px}
-.hidden{display:none!important}.loading{text-align:center;color:#8f8173;padding:40px 0}
+.box{background:#fff;border-radius:16px;padding:22px;box-shadow:0 2px 16px rgba(0,0,0,.06);border:1px solid #f2f4f6;text-align:center}
+.box h1{margin-top:6px}.box p{margin:6px 0 0;color:#4e5968}
+.pin input{font-size:28px;letter-spacing:.5em;text-align:center;width:100%;max-width:220px;padding:10px;border:1px solid #e5e8eb;border-radius:12px;margin:14px 0 10px}
+button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:13px 18px;cursor:pointer;background:#3182f6;color:#fff;width:100%;max-width:320px}
+button.soft{background:#f2f4f6;color:#4e5968;border:0}
+.err{color:#e42939;font-size:14px;margin-top:8px;min-height:1em}
+.actions{text-align:center;margin-top:18px}.note{text-align:center;color:#8b95a1;font-size:13px;margin-top:22px}
+.hidden{display:none!important}.loading{text-align:center;color:#8b95a1;padding:40px 0}
 `;
 
 const MESSAGES: Record<Exclude<ViewState, "ready">, { icon: string; title: string; body: string }> = {
@@ -94,7 +94,7 @@ export function RecipientPage(props: {
                 <button class="soft" type="button" id="download">
                   내 휴대폰에 저장하기
                 </button>
-                <div class="err" id="dlMsg" style="color:#6f6255"></div>
+                <div class="err" id="dlMsg" style="color:#4e5968"></div>
               </div>
               <p class="note">
                 이 메시지는 처음 보신 날부터 {props.cfg.retentionAfterFirstViewDays}일 동안 볼 수 있어요. 오래 간직하시려면 저장해 두세요.

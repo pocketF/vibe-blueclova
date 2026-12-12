@@ -34,10 +34,10 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
 .qr{width:${qr}mm;height:${qr}mm;flex:none}.qr svg{width:100%;height:100%;display:block}
 .txt{display:flex;flex-direction:column;justify-content:center;min-width:0}
 .brand{font-size:2.4mm;line-height:1.2}.code{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;font-size:3.4mm;line-height:1.2;letter-spacing:.2mm;margin-top:.8mm}
-.help{position:sticky;top:0;background:#fff8e1;border-bottom:1px solid #e5d38a;padding:12px 16px;font-size:14px;line-height:1.6}
+.help{position:sticky;top:0;background:#fff;border-bottom:1px solid #e5e8eb;padding:12px 16px;font-size:14px;line-height:1.6}
 .help button{font:inherit;padding:6px 14px;margin-left:8px}.help input{width:56px;font:inherit}
 @media print{.help{display:none}}
-@media screen{body{background:#eee}.label{background:#fff;margin:6px auto;outline:1px dashed #bbb}}
+@media screen{body{background:#fff}.label{background:#fff;margin:6px auto;outline:1px dashed #bbb}}
 `;
   return (
     <html lang="ko">
