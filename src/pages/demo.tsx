@@ -2,17 +2,17 @@ import type { ServiceConfig } from "../config";
 
 const css = `
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#22302a;background:#f7f5f0;font-size:16px;line-height:1.55}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#191f28;background:#fff;font-size:16px;line-height:1.55}
 main{max-width:520px;margin:0 auto;padding:20px 16px 48px}
-.brand{font-size:13px;letter-spacing:.08em;color:#5b7a68;font-weight:700}
-.badge{display:inline-block;background:#fff4d6;color:#8a5a00;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:700}
-h1{font-size:22px;margin:6px 0 4px;line-height:1.35}h2{font-size:17px;margin:0 0 6px}p.lead{margin:0 0 20px;color:#5f6b64}
-.card{background:#fff;border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
-label.f{display:block;font-size:14px;color:#56625b;margin:12px 0 4px}
-input{width:100%;border:1px solid #d5dad5;border-radius:10px;padding:12px;font:inherit;background:#fff}
-button,a.btn{display:block;text-align:center;text-decoration:none;font:inherit;border:0;border-radius:12px;padding:14px;width:100%;font-weight:700;cursor:pointer;margin-top:14px;background:#2f5d48;color:#fff}
-.err{background:#fdecec;color:#9b2c2c;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:14px}
-.muted{color:#7d8781;font-size:13px}.big{font-size:20px;font-weight:700;letter-spacing:.02em}
+.brand{font-size:13px;letter-spacing:.08em;color:#3182f6;font-weight:700}
+.badge{display:inline-block;background:#e8f3ff;color:#1b64da;border-radius:8px;padding:2px 8px;font-size:12px;font-weight:700}
+h1{font-size:22px;margin:6px 0 4px;line-height:1.35}h2{font-size:17px;margin:0 0 6px}p.lead{margin:0 0 20px;color:#4e5968}
+.card{background:#fff;border-radius:20px;padding:20px;margin-bottom:16px;box-shadow:0 2px 16px rgba(0,0,0,.06);border:1px solid #f2f4f6}
+label.f{display:block;font-size:14px;color:#4e5968;margin:12px 0 4px}
+input{width:100%;border:1px solid #e5e8eb;border-radius:10px;padding:12px;font:inherit;background:#fff}
+button,a.btn{display:block;text-align:center;text-decoration:none;font:inherit;border:0;border-radius:12px;padding:14px;width:100%;font-weight:700;cursor:pointer;margin-top:14px;background:#3182f6;color:#fff}
+.err{background:#fff0f1;color:#e42939;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:14px}
+.muted{color:#8b95a1;font-size:13px}.big{font-size:20px;font-weight:700;letter-spacing:.02em}
 .qr{width:220px;height:220px;margin:8px auto;display:block}.qr svg{width:100%;height:100%;display:block}
 ol{padding-left:20px;margin:6px 0}
 `;

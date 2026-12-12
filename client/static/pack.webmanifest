@@ -3,7 +3,7 @@
   "short_name": "포장 스캔",
   "start_url": "/admin/pack",
   "display": "standalone",
-  "background_color": "#101814",
-  "theme_color": "#18241e",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "lang": "ko"
 }
