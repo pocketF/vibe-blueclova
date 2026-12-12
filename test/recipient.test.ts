@@ -192,6 +192,29 @@ describe("PIN", () => {
     expect((await open(qr, {}, { "X-Unlock": "123.bad" })).status).toBe(401);
   });
 
+  it("asks only once per phone: the unlock token lasts the whole retention and is bound to the message and PIN", async () => {
+    const { qr, orderId } = await setup({ link: true, upload: true, pin: "2468" });
+    const ok = await (await open(qr, { pin: "2468" })).json<any>();
+    const exp = Number(ok.unlock.split(".")[0]);
+    expect(exp * 1000).toBeGreaterThan(Date.now() + 90 * 86400_000);
+    // 여러 번 다시 열어도 비밀번호 없이 열림
+    for (let i = 0; i < 3; i++) expect((await open(qr, {}, { "X-Unlock": ok.unlock })).status).toBe(200);
+    // 다른 메시지의 카드에는 통하지 않음
+    const other = await setup({ link: true, upload: true, pin: "1357" });
+    expect((await open(other.qr, {}, { "X-Unlock": ok.unlock })).status).toBe(401);
+    // 비밀번호가 바뀌면 이전 토큰은 무효
+    const other2 = await setup({ link: true, upload: true, pin: "1357" });
+    const orig = await env.DB.prepare(`SELECT pin_hash FROM messages WHERE order_id=?`).bind(orderId).first<{ pin_hash: string }>();
+    const h = await env.DB.prepare(`SELECT pin_hash FROM messages WHERE order_id=?`).bind(other2.orderId).first<{ pin_hash: string }>();
+    await env.DB.prepare(`UPDATE messages SET pin_hash=? WHERE order_id=?`).bind(h!.pin_hash, orderId).run();
+    expect((await open(qr, {}, { "X-Unlock": ok.unlock })).status).toBe(401);
+    // 메시지가 만료되면 토큰이 있어도 열리지 않음
+    await env.DB.prepare(`UPDATE messages SET pin_hash=? WHERE order_id=?`).bind(orig!.pin_hash, orderId).run();
+    expect((await open(qr, {}, { "X-Unlock": ok.unlock })).status).toBe(200);
+    await env.DB.prepare(`UPDATE messages SET delete_at=? WHERE order_id=?`).bind(Date.now() - 1, orderId).run();
+    expect((await open(qr, {}, { "X-Unlock": ok.unlock })).status).toBe(409);
+  });
+
   it("locks for 10 minutes after 5 wrong tries, even with the right PIN", async () => {
     const { qr } = await setup({ link: true, upload: true, pin: "2468" });
     for (let i = 0; i < 4; i++) expect((await open(qr, { pin: "0000" })).status).toBe(401);

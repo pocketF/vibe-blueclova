@@ -43,11 +43,14 @@ recipientApi.use("*", async (c, next) => {
 async function authorize(c: Ctx, v: CardView, pin: string | undefined) {
   if (!v.pin_hash) return { ok: true as const, unlock: null };
   const secret = c.env.MEDIA_URL_SECRET ?? "";
-  if (await verifyUnlock(secret, v.message_id!, c.req.header("X-Unlock"))) return { ok: true as const, unlock: null };
+  if (await verifyUnlock(secret, v.message_id!, v.pin_hash, c.req.header("X-Unlock"))) return { ok: true as const, unlock: null };
   if (pin === undefined) return { ok: false as const, status: 401 as const, body: { needPin: true } };
   const r = await checkPin(c.env.DB, v, pin);
   if (!r.ok) return { ok: false as const, status: (r.lockedUntil ? 429 : 401) as 401 | 429, body: { needPin: true, error: r.error } };
-  return { ok: true as const, unlock: await signUnlock(secret, v.message_id!) };
+  // 같은 휴대폰에서는 보관 기간 내내 다시 묻지 않습니다(삭제되면 viewState가 먼저 막음).
+  const cfg = loadConfig(c.env);
+  const ttl = (Math.max(cfg.retentionAfterFirstViewDays, cfg.retentionUnviewedDays) + 1) * 86400;
+  return { ok: true as const, unlock: await signUnlock(secret, v.message_id!, v.pin_hash, ttl) };
 }
 
 recipientApi.post("/:qr/open", async (c) => {
