@@ -20,6 +20,7 @@ export interface Env {
   RETENTION_AFTER_FIRST_VIEW_DAYS: string;
   RETENTION_UNVIEWED_DAYS: string;
   DELETION_NOTICE_DAYS: string;
+  VIDEO_PRODUCT_KEYWORD: string;
   OPTION_PRICE_KRW: string;
   NO_UPLOAD_POLICY: string;
 }

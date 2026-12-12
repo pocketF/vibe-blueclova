@@ -11,6 +11,7 @@ export interface ServiceConfig {
   /** 미정이면 null */
   optionPriceKrw: number | null;
   noUploadPolicy: NoUploadPolicy;
+  videoProductKeyword: string;
 }
 
 /** Cloudflare Stream 직접 업로드의 길이 상한 안전장치 */
@@ -47,5 +48,6 @@ export function loadConfig(env: Partial<Env>): ServiceConfig {
     deletionNoticeDays: int("DELETION_NOTICE_DAYS", env.DELETION_NOTICE_DAYS, 3, 0, 30),
     optionPriceKrw: price ? int("OPTION_PRICE_KRW", price, 0, 0, 1_000_000) : null,
     noUploadPolicy: policy as NoUploadPolicy,
+    videoProductKeyword: env.VIDEO_PRODUCT_KEYWORD?.trim() || "영상카드",
   };
 }

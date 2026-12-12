@@ -3,6 +3,7 @@ import { secureHeaders } from "hono/secure-headers";
 import { requireStaff } from "./auth/access";
 import { loadConfig } from "./config";
 import type { AppBindings } from "./env";
+import { adminPages } from "./routes/admin";
 
 const app = new Hono<AppBindings>();
 
@@ -39,6 +40,7 @@ admin.get("/me", (c) => {
 });
 
 app.route("/api/admin", admin);
+app.route("/admin", adminPages);
 
 app.notFound((c) => c.json({ error: "찾을 수 없습니다." }, 404));
 app.onError((err, c) => {
