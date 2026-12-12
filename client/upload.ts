@@ -316,9 +316,11 @@ async function loadPreview() {
 // "완료": 할 일이 끝났다는 마무리 화면. 서버 상태는 바꾸지 않습니다(올린 순간 이미 등록됨).
 const FLOW = ["locked", "step-details", "step-upload", "step-done"];
 let finished = false;
+let flowShown: string[] = []; // 완료 전에 보이던 단계(돌아올 때 그대로 되살림)
 $("finish").addEventListener("click", () => {
   if (localBusy()) return; // 다시 올리는 중·녹음 중에는 닫으면 안 됩니다
   finished = true;
+  flowShown = FLOW.filter((id) => !$(id).classList.contains("hidden"));
   FLOW.forEach((id) => show(id, false));
   show("step-finished", true);
   window.scrollTo(0, 0);
@@ -327,6 +329,7 @@ $("backToEdit").addEventListener("click", (e) => {
   e.preventDefault();
   finished = false;
   show("step-finished", false);
+  flowShown.forEach((id) => show(id, true));
   render();
 });
 
