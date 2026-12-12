@@ -35,6 +35,28 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
   it("다른 사이트에서 보낸 폼은 받지 않습니다", async () => {
     expect((await post({ phone: "010-1234-5678" }, "https://evil.example")).status).toBe(403);
     expect((await post({ phone: "010-1234-5678" }, null)).status).toBe(403);
+    // 다른 사이트가 Sec-Fetch-Site를 내세워도 Origin이 다르면 막습니다.
+    const forged = await req("/demo", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://evil.example", "Sec-Fetch-Site": "same-origin" },
+      body: "phone=010-1234-5678",
+    });
+    expect(forged.status).toBe(403);
+    const crossNull = await req("/demo", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "null", "Sec-Fetch-Site": "cross-site" },
+      body: "phone=010-1234-5678",
+    });
+    expect(crossNull.status).toBe(403);
+  });
+
+  it("no-referrer 화면의 폼 전송(Origin: null + Sec-Fetch-Site: same-origin)은 받습니다", async () => {
+    const res = await req("/demo", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "null", "Sec-Fetch-Site": "same-origin" },
+      body: "phone=010-1234-5678",
+    });
+    expect(res.status).toBe(200);
   });
 
   it("시범 주문(송장 포함)과 카드를 만들고, 업로드 → 시범 포장 연결 → QR 재생 순서가 됩니다", async () => {
