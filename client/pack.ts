@@ -26,7 +26,7 @@ let order: Order | null = null; // 고른 주문
 let card: string | null = null; // 먼저 찍은 카드
 let replaceFor: string | null = null; // "카드 바꾸기"를 누른 주문 id. 다른 주문을 고르면 풀립니다.
 let busy = false;
-let linking = false; // 연결 요청 중에는 주문·카드 선택을 바꿀 수 없습니다.
+let pending = false; // 송장 조회·연결 요청 중에는 주문·카드 선택을 바꿀 수 없습니다.
 let resetTimer: number | undefined;
 
 // ------------------------------------------------------------------ 소리·진동
@@ -63,7 +63,7 @@ function who(o: Order) {
 }
 
 function idle() {
-  if (linking) return;
+  if (pending) return;
   order = null;
   card = null;
   replaceFor = null;
@@ -127,7 +127,7 @@ async function loadList() {
 const replacing = (o: Order | null) => !!o && replaceFor === o.id;
 
 function selectOrder(o: Order) {
-  if (linking) return;
+  if (pending) return;
   clearTimeout(resetTimer);
   if (replaceFor !== o.id) replaceFor = null;
   order = o;
@@ -146,9 +146,17 @@ function selectOrder(o: Order) {
 }
 
 async function onTracking(value: string) {
-  const res = await fetch("/api/admin/pack/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tracking: value }) });
-  const d = await res.json();
-  if (!res.ok) {
+  if (pending) return;
+  pending = true;
+  let res: Response;
+  let d: { error?: string; order?: Order };
+  try {
+    res = await fetch("/api/admin/pack/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tracking: value }) });
+    d = await res.json();
+  } finally {
+    pending = false; // 조회 중에는 목록 선택·취소가 막혀 있어 응답이 다른 선택을 덮어쓰지 않습니다.
+  }
+  if (!res.ok || !d.order) {
     beep(false);
     prompt("err", d.error ?? "송장을 찾지 못했어요", "영상카드 주문이 아니면 카드를 넣지 마세요.");
     order = null;
@@ -156,7 +164,8 @@ async function onTracking(value: string) {
     renderList();
     return;
   }
-  const o = orders.find((x) => x.id === d.order.id) ?? (d.order as Order);
+  const found = d.order;
+  const o = orders.find((x) => x.id === found.id) ?? found;
   selectOrder(o);
 }
 
@@ -169,12 +178,12 @@ function onCard(value: string) {
 }
 
 async function link() {
-  if (!order || !card || linking) return;
+  if (!order || !card || pending) return;
   // 보낸 주문·카드를 고정: 응답을 기다리는 동안 목록을 눌러도 바뀌지 않습니다.
   const o = order;
   const c = card;
   const replace = replacing(o);
-  linking = true;
+  pending = true;
   prompt("", "연결하는 중…", who(o));
   let res: Response;
   let d: { ok?: boolean; code?: string; error?: string; cardCode?: string; replaced?: string | null };
@@ -186,7 +195,7 @@ async function link() {
     });
     d = await res.json();
   } finally {
-    linking = false;
+    pending = false;
   }
   card = null;
   if (res.ok && d.ok) {
@@ -196,8 +205,9 @@ async function link() {
     replaceFor = null;
     show("replace", false);
     show("cancel", false);
-    await loadList();
+    // 초기화 예약을 목록 새로고침 전에: 그 사이 다음 주문을 고르면 selectOrder가 이 예약을 지웁니다.
     resetTimer = window.setTimeout(idle, 2500);
+    await loadList();
     return;
   }
   beep(false);
@@ -216,7 +226,7 @@ let lastAt = 0;
 async function handle(value: string) {
   const v = value.trim();
   const now = Date.now();
-  if (busy || linking || (v === last && now - lastAt < 3000)) return;
+  if (busy || pending || (v === last && now - lastAt < 3000)) return;
   last = v;
   lastAt = now;
   busy = true;
@@ -271,7 +281,7 @@ $("camStart").addEventListener("click", () => {
 });
 $("cancel").addEventListener("click", idle);
 $("replace").addEventListener("click", () => {
-  if (linking || !order) return;
+  if (pending || !order) return;
   replaceFor = order.id;
   show("replace", false);
   prompt("warn", "새 카드 QR을 찍으세요", order ? `${who(order)} · 이전 카드 ${order.cardCode}는 바로 못 쓰게 돼요` : "");

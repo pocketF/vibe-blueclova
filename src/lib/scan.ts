@@ -1,6 +1,7 @@
 /**
  * 포장 스캔에서 찍힌 값이 우리 카드인지 송장인지 가립니다. 서버와 폰 화면이 같이 씁니다.
  * 송장에도 QR이 있을 수 있어서(예: 컬리 넥스트마일 송장 QR = "250-CA-0142603260002-0001"),
+ * 로젠택배는 1차원 바코드(953-0295-3793 형식, 숫자 11자리)입니다.
  * 형식이 아니라 내용으로 구분합니다:
  * - 카드 QR: 우리 주소 …/c/<22자 토큰>
  * - 직접 입력한 스티커 코드: 8자리(가운데 - 선택), 영문자를 하나 이상 포함
@@ -18,7 +19,10 @@ export function looksLikeCard(raw: string): boolean {
 
 /** 송장번호 비교용: 영문·숫자만 남기고 대문자로. */
 export function normalizeTracking(input: string | null | undefined): string | null {
-  const v = (input ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  let v = (input ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  // 로젠 등 Codabar 바코드는 앞뒤에 시작·끝 문자(A~D)가 붙어 읽힐 수 있습니다: A95302953793A → 95302953793
+  const codabar = v.match(/^[A-D](\d{8,20})[A-D]$/);
+  if (codabar) v = codabar[1]!;
   return v || null;
 }
 

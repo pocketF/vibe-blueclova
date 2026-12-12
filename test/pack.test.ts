@@ -70,6 +70,18 @@ describe("Kurly Nextmile invoice (QR holds the tracking number)", () => {
   });
 });
 
+describe("Logen invoice (1D barcode)", () => {
+  it("matches the 11-digit number with dashes, plain, or wrapped in Codabar start/stop characters", async () => {
+    const id = await order({ tracking: "953-0295-3793" });
+    expect(looksLikeCard("95302953793")).toBe(false);
+    expect(looksLikeCard("A95302953793A")).toBe(false);
+    for (const scanned of ["953-0295-3793", "95302953793", "A95302953793A", "d95302953793c"]) {
+      expect(await lookupTracking(env.DB, scanned)).toMatchObject({ ok: true, order: { id } });
+    }
+    expect(trackingTail("95302953793")).toBe("3793");
+  });
+});
+
 describe("linking cards at packing", () => {
   it("links a card, sets shipping time and the 90-day deletion date", async () => {
     const id = await order();
