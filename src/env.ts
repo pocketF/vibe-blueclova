@@ -41,6 +41,10 @@ export interface Env {
   VIDEO_PRODUCT_KEYWORD: string;
   OPTION_PRICE_KRW: string;
   NO_UPLOAD_POLICY: string;
+  /** 문자·안내에 쓰는 매장 이름 */
+  BRAND_NAME?: string;
+  /** 문자 발송 업체. 지금은 none(보내지 않음)만 지원 */
+  SMS_PROVIDER?: string;
 }
 
 export interface Staff {

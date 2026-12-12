@@ -42,6 +42,11 @@
     "VIDEO_PRODUCT_KEYWORD": "영상카드",
     // 아직 미정: 옵션 판매가, 미업로드 주문 처리(refund | credit | none | undecided)
     "OPTION_PRICE_KRW": "",
-    "NO_UPLOAD_POLICY": "undecided"
-  }
+    "NO_UPLOAD_POLICY": "undecided",
+    // 문자 머리말에 쓰는 매장 이름, 문자 발송 업체(none = 보내지 않음. 업체를 정하면 추가합니다)
+    "BRAND_NAME": "블루클로바",
+    "SMS_PROVIDER": "none"
+  },
+  // 보관기간 정리: 매시 정각(UTC). 삭제 안내 문자, 기한 지난 메시지 삭제, 남은 파일 청소
+  "triggers": { "crons": ["0 * * * *"] }
 }

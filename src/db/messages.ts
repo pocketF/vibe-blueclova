@@ -96,16 +96,17 @@ export async function saveDetails(db: D1Database, msg: MessageRow, input: Detail
     else if (!PIN_PATTERN.test(input.pin)) return { ok: false, error: "비밀번호는 숫자 4자리로 정해 주세요." };
     else pinHash = await hashPin(input.pin);
   }
-  await db.batch([
-    db
-      .prepare(
-        `UPDATE messages SET sender_name = ?, recipient_label = ?, text = ?, pin_hash = ?,
-           consent_version = ?, consented_at = COALESCE(consented_at, ?), updated_at = ?
-         WHERE id = ? AND first_viewed_at IS NULL`,
-      )
-      .bind(senderName, recipientLabel, text, pinHash, input.consentVersion, now, now, msg.id),
-    eventStatement(db, { type: "message.details_saved", actor: "sender", messageId: msg.id, orderId: msg.order_id, detail: { pin: pinHash ? "on" : "off" } }, now),
-  ]);
+  // PIN 해시 계산 중에 받는 분이 열었거나 보관 기간이 끝났을 수 있어, 저장 조건을 한 문장에서 다시 확인합니다.
+  const saved = await db
+    .prepare(
+      `UPDATE messages SET sender_name = ?1, recipient_label = ?2, text = ?3, pin_hash = ?4,
+         consent_version = ?5, consented_at = COALESCE(consented_at, ?6), updated_at = ?6
+       WHERE id = ?7 AND first_viewed_at IS NULL AND deleted_at IS NULL AND (delete_at IS NULL OR delete_at > ?6)`,
+    )
+    .bind(senderName, recipientLabel, text, pinHash, input.consentVersion, now, msg.id)
+    .run();
+  if (!saved.meta.changes) return { ok: false, error: "이제 메시지를 바꿀 수 없습니다. 화면을 새로 고쳐 주세요." };
+  await eventStatement(db, { type: "message.details_saved", actor: "sender", messageId: msg.id, orderId: msg.order_id, detail: { pin: pinHash ? "on" : "off" } }, now).run();
   return { ok: true };
 }
 
@@ -118,24 +119,40 @@ export async function uploadAllowed(db: D1Database, msg: MessageRow): Promise<st
   return null;
 }
 
-/** 새 업로드 시작. 이전에 끝나지 않은 업로드는 실패 처리합니다(한 번에 하나만). */
+/**
+ * 새 업로드 시작. 이전에 끝나지 않은 업로드는 실패 처리합니다(한 번에 하나만).
+ * 메시지가 그 사이 만료·삭제됐으면 아무것도 만들지 않고 null을 돌려줍니다(호출한 쪽이 만든 파일을 지웁니다).
+ */
 export async function addPendingMedia(
   db: D1Database,
   msg: MessageRow,
   m: { kind: "video" | "audio"; streamUid?: string; r2Key?: string; sizeBytes: number },
   now = Date.now(),
-): Promise<string> {
+): Promise<string | null> {
   const id = crypto.randomUUID();
-  await db.batch([
-    db.prepare(`UPDATE media SET status = 'failed' WHERE message_id = ? AND status IN ('uploading','processing')`).bind(msg.id),
+  const [inserted] = await db.batch([
     db
-      .prepare(`INSERT INTO media (id, message_id, kind, stream_uid, r2_key, size_bytes, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'uploading', ?)`)
+      .prepare(
+        `INSERT INTO media (id, message_id, kind, stream_uid, r2_key, size_bytes, status, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'uploading', ?7 FROM messages
+         WHERE id = ?2 AND deleted_at IS NULL AND first_viewed_at IS NULL AND (delete_at IS NULL OR delete_at > ?7)`,
+      )
       .bind(id, msg.id, m.kind, m.streamUid ?? null, m.r2Key ?? null, m.sizeBytes, now),
     db
-      .prepare(`UPDATE messages SET status = CASE WHEN current_media_id IS NULL THEN 'processing' ELSE status END, updated_at = ? WHERE id = ?`)
-      .bind(now, msg.id),
-    eventStatement(db, { type: "media.upload_started", actor: "sender", messageId: msg.id, orderId: msg.order_id, detail: { kind: m.kind, mediaId: id, size: m.sizeBytes } }, now),
+      .prepare(
+        `UPDATE media SET status = 'failed'
+         WHERE message_id = ?1 AND id != ?2 AND status IN ('uploading','processing') AND EXISTS (SELECT 1 FROM media WHERE id = ?2)`,
+      )
+      .bind(msg.id, id),
+    db
+      .prepare(
+        `UPDATE messages SET status = CASE WHEN current_media_id IS NULL THEN 'processing' ELSE status END, updated_at = ?1
+         WHERE id = ?2 AND EXISTS (SELECT 1 FROM media WHERE id = ?3)`,
+      )
+      .bind(now, msg.id, id),
   ]);
+  if (!inserted!.meta.changes) return null;
+  await eventStatement(db, { type: "media.upload_started", actor: "sender", messageId: msg.id, orderId: msg.order_id, detail: { kind: m.kind, mediaId: id, size: m.sizeBytes } }, now).run();
   return id;
 }
 
@@ -158,7 +175,13 @@ async function isCurrent(db: D1Database, messageId: string, mediaId: string): Pr
  */
 export async function markReady(db: D1Database, mediaId: string, durationS: number | null, now = Date.now()): Promise<MediaRow[]> {
   const media = await getMedia(db, mediaId);
-  if (!media || media.status === "ready" || media.status === "deleted") return [];
+  if (!media || media.status === "ready") return [];
+  // 정리 작업이 업로드 도중 행을 지운 뒤 파일 쓰기가 끝난 경우: 새로 생긴 파일을 다시 지웁니다.
+  // 이 삭제가 실패해도 정리 작업이 다시 지우도록 먼저 '실패'(청소 대상)로 되돌려 둡니다.
+  if (media.status === "deleted") {
+    await db.prepare(`UPDATE media SET status = 'failed', deleted_at = NULL WHERE id = ? AND status = 'deleted'`).bind(mediaId).run();
+    return [{ ...media, status: "failed" }];
+  }
   if (media.status === "failed") return (await isCurrent(db, media.message_id, mediaId)) ? [] : [media]; // 이미 대체된 업로드: 파일만 정리
   const before = await db
     .prepare(`SELECT id, order_id, current_media_id FROM messages WHERE id = ?`)
@@ -178,6 +201,7 @@ export async function markReady(db: D1Database, mediaId: string, durationS: numb
     .prepare(
       `UPDATE messages SET current_media_id = ?1, status = 'ready', updated_at = ?2
        WHERE id = ?3 AND first_viewed_at IS NULL
+         AND deleted_at IS NULL AND (delete_at IS NULL OR delete_at > ?2)
          AND current_media_id IS ?4
          AND EXISTS (SELECT 1 FROM media WHERE id = ?1 AND message_id = ?3 AND status IN ('uploading','processing'))`,
     )
@@ -212,7 +236,7 @@ export async function markFailed(db: D1Database, mediaId: string, reason: string
   await db.batch([
     db.prepare(`UPDATE media SET status = 'failed' WHERE id = ?`).bind(mediaId),
     db
-      .prepare(`UPDATE messages SET status = CASE WHEN current_media_id IS NULL THEN 'awaiting_upload' ELSE status END, updated_at = ? WHERE id = ?`)
+      .prepare(`UPDATE messages SET status = CASE WHEN current_media_id IS NULL THEN 'awaiting_upload' ELSE status END, updated_at = ? WHERE id = ? AND deleted_at IS NULL`)
       .bind(now, media.message_id),
     eventStatement(db, { type: "media.failed", actor: "system", messageId: media.message_id, detail: { mediaId, reason } }, now),
   ]);
