@@ -158,7 +158,9 @@ async function isCurrent(db: D1Database, messageId: string, mediaId: string): Pr
  */
 export async function markReady(db: D1Database, mediaId: string, durationS: number | null, now = Date.now()): Promise<MediaRow[]> {
   const media = await getMedia(db, mediaId);
-  if (!media || media.status === "ready" || media.status === "deleted") return [];
+  if (!media || media.status === "ready") return [];
+  // 정리 작업이 업로드 도중 행을 지운 뒤 파일 쓰기가 끝난 경우: 새로 생긴 파일을 다시 지웁니다.
+  if (media.status === "deleted") return [media];
   if (media.status === "failed") return (await isCurrent(db, media.message_id, mediaId)) ? [] : [media]; // 이미 대체된 업로드: 파일만 정리
   const before = await db
     .prepare(`SELECT id, order_id, current_media_id FROM messages WHERE id = ?`)

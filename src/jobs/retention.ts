@@ -2,7 +2,8 @@
  * 보관기간 정리 작업(매시 실행). 한 번에 처리량을 제한하고, 남은 일은 다음 실행이 이어받습니다.
  * 1. 삭제 안내 문자: 삭제 N일 전, 보낸 분(주문자)께 한 번
  * 2. 기한이 지난 메시지: 파일(Stream·R2) 삭제 후 메시지의 개인 정보(이름·문구·PIN·주문자 번호)를 지움
- * 3. 남은 파일 청소: 현재 메시지가 아닌 파일, 실패한 파일, 하루 넘게 끝나지 않은 업로드
+ * 3. 남은 파일 청소: 현재 메시지가 아닌 파일, 실패한 지 1시간 지난 파일, 하루 넘게 끝나지 않은 업로드
+ *    (업로드 도중 지워졌다가 파일 쓰기가 늦게 끝나면, 완료 처리가 그 파일을 다시 지웁니다)
  * 파일 삭제가 실패하면 그 메시지는 삭제 완료로 표시하지 않고 다음 실행에서 다시 시도합니다.
  */
 import { loadConfig } from "../config";
@@ -17,6 +18,8 @@ import { smsSender, type SmsSender } from "../sms";
 const DAY = 86_400_000;
 /** 이보다 오래 업로드·변환 중인 파일은 버려진 것으로 봅니다. */
 export const STALE_UPLOAD_MS = DAY;
+/** 실패 처리된 파일은 이만큼 지난 뒤 청소합니다(아직 끝나지 않은 파일 쓰기와 겹치지 않게). */
+export const FAILED_GRACE_MS = 60 * 60 * 1000;
 
 export interface RetentionLimits {
   notices: number;
@@ -136,15 +139,23 @@ async function sweepMedia(env: Env, now: number, limit: number, report: Retentio
   const { results } = await env.DB.prepare(
     `SELECT f.* FROM media f JOIN messages m ON m.id = f.message_id
      WHERE (m.current_media_id IS NULL OR m.current_media_id != f.id)
-       AND (f.status IN ('ready','failed') OR (f.status IN ('uploading','processing') AND f.created_at < ?))
+       AND (f.status = 'ready'
+         OR (f.status = 'failed' AND f.created_at < ?)
+         OR (f.status IN ('uploading','processing') AND f.created_at < ?))
      ORDER BY f.created_at LIMIT ?`,
   )
-    .bind(now - STALE_UPLOAD_MS, limit)
+    .bind(now - FAILED_GRACE_MS, now - STALE_UPLOAD_MS, limit)
     .all<MediaRow>();
   for (const f of results) {
     if (f.status === "uploading" || f.status === "processing") {
       // 늦게 끝나더라도 markReady가 실패 상태를 보고 무시·정리합니다.
-      const r = await env.DB.prepare(`UPDATE media SET status = 'failed' WHERE id = ? AND status IN ('uploading','processing')`).bind(f.id).run();
+      // 현재 파일이 아닐 때만(완료 처리가 방금 이 파일로 교체했다면 건너뜀). 실패로 바꾼 뒤에는 완료 처리가 교체할 수 없습니다.
+      const r = await env.DB.prepare(
+        `UPDATE media SET status = 'failed' WHERE id = ?1 AND status IN ('uploading','processing')
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE id = ?2 AND current_media_id = ?1)`,
+      )
+        .bind(f.id, f.message_id)
+        .run();
       if (!r.meta.changes) continue;
     }
     await deleteFiles(env, [f], report);

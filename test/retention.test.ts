@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import app from "../src/index";
 import type { Env } from "../src/env";
 import { createOrder } from "../src/db/orders";
-import { runRetention, STALE_UPLOAD_MS } from "../src/jobs/retention";
+import { FAILED_GRACE_MS, runRetention, STALE_UPLOAD_MS } from "../src/jobs/retention";
+import { markReady } from "../src/db/messages";
+import { deleteMediaFile } from "../src/media";
 import type { SmsMessage, SmsSender } from "../src/sms";
 
 const BASE = "https://msg.test";
@@ -149,14 +151,51 @@ describe("leftover files", () => {
     const failed = await addMedia(m.messageId, "failed", now - DAY);
     const stuck = await addMedia(m.messageId, "uploading", now - STALE_UPLOAD_MS - 1);
     const fresh = await addMedia(m.messageId, "uploading", now - 60_000);
+    const justFailed = await addMedia(m.messageId, "failed", now - FAILED_GRACE_MS + 60_000);
     await runRetention(testEnv, now, LIMITS);
     for (const f of [replaced, failed, stuck]) {
       expect(await statusOf(f.id)).toBe("deleted");
       expect(await env.AUDIO.head(f.key)).toBeNull();
     }
     expect(await statusOf(fresh.id)).toBe("uploading");
+    expect(await statusOf(justFailed.id)).toBe("failed"); // 파일 쓰기가 아직 끝나지 않았을 수 있어 잠시 둠
+    expect(await env.AUDIO.head(justFailed.key)).not.toBeNull();
     expect(await statusOf(m.mediaId)).toBe("ready");
     expect(await env.AUDIO.head(m.r2Key)).not.toBeNull();
+  });
+});
+
+describe("races with uploads", () => {
+  async function addMedia(messageId: string, status: string, createdAt: number) {
+    const id = crypto.randomUUID();
+    const key = `test/${id}`;
+    await env.DB.prepare(`INSERT INTO media (id, message_id, kind, r2_key, status, created_at) VALUES (?, ?, 'audio', ?, ?, ?)`)
+      .bind(id, messageId, key, status, createdAt)
+      .run();
+    return { id, key };
+  }
+
+  it("an old upload that just became the current file is not swept", async () => {
+    const now = Date.now();
+    const m = await readyMessage();
+    const late = await addMedia(m.messageId, "processing", now - STALE_UPLOAD_MS - 1);
+    await env.AUDIO.put(late.key, new Uint8Array(1));
+    // 완료 처리가 메시지를 이 파일로 바꾼 직후(파일 상태는 아직 processing)
+    await env.DB.prepare(`UPDATE messages SET current_media_id = ? WHERE id = ?`).bind(late.id, m.messageId).run();
+    await runRetention(testEnv, now, LIMITS);
+    expect(await env.DB.prepare(`SELECT status FROM media WHERE id=?`).bind(late.id).first()).toEqual({ status: "processing" });
+    expect(await env.AUDIO.head(late.key)).not.toBeNull();
+  });
+
+  it("a file written after its row was swept is removed when the write completes", async () => {
+    const m = await readyMessage();
+    const gone = await addMedia(m.messageId, "deleted", Date.now());
+    await env.AUDIO.put(gone.key, new Uint8Array(1)); // 늦게 끝난 R2 쓰기
+    const obsolete = await markReady(env.DB, gone.id, 5);
+    expect(obsolete.map((x) => x.id)).toEqual([gone.id]);
+    for (const f of obsolete) await deleteMediaFile(testEnv, f);
+    expect(await env.AUDIO.head(gone.key)).toBeNull();
+    expect(await env.DB.prepare(`SELECT current_media_id FROM messages WHERE id=?`).bind(m.messageId).first()).toEqual({ current_media_id: m.mediaId });
   });
 });
 
