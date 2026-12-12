@@ -1,0 +1,6 @@
+# 로컬 개발용. 이 파일을 .dev.vars로 복사해서 쓰세요. .dev.vars는 커밋하지 않습니다.
+ENVIRONMENT=development
+DEV_STAFF_EMAIL=dev@localhost
+# 로컬 전용 임의 키. 운영 키는 `wrangler secret put DATA_KEY`로만 넣습니다.
+# 새로 만들기: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+DATA_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
