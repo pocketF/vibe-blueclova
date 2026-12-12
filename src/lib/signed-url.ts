@@ -32,3 +32,26 @@ export async function verifyUnlock(secret: string, messageId: string, value: str
   if (!exp || !sig || !/^\d+$/.test(exp) || Number(exp) < Math.floor(now / 1000)) return false;
   return timingSafeEqual(await mac(secret, `unlock|${messageId}|${exp}`), sig);
 }
+
+/**
+ * 고정 링크(/start)에서 주문 확인을 마친 보내는 분께 주는 업로드 주소 토큰.
+ * 형식: s1.<메시지 ID>.<만료(초)>.<서명>. 서명에 현재 업로드 토큰 해시가 들어가므로
+ * 관리자 화면에서 링크를 재발급하면 이 토큰도 함께 무효가 됩니다.
+ */
+export const START_ACCESS_PATTERN = /^s1\.([0-9a-f-]{36})\.(\d{1,12})\.([A-Za-z0-9_-]{43})$/;
+
+export async function signStartAccess(secret: string, messageId: string, tokenHash: string, ttlSeconds: number, now = Date.now()): Promise<string> {
+  const exp = Math.floor(now / 1000) + ttlSeconds;
+  return `s1.${messageId}.${exp}.${await mac(secret, `start|${messageId}|${exp}|${tokenHash}`)}`;
+}
+
+/** 형식과 만료만 먼저 확인해 메시지 ID를 돌려줍니다. 서명 확인은 verifyStartAccess로. */
+export function parseStartAccess(value: string, now = Date.now()): { messageId: string; exp: string; sig: string } | null {
+  const m = START_ACCESS_PATTERN.exec(value);
+  if (!m || Number(m[2]) < Math.floor(now / 1000)) return null;
+  return { messageId: m[1]!, exp: m[2]!, sig: m[3]! };
+}
+
+export async function verifyStartAccess(secret: string, parsed: { messageId: string; exp: string; sig: string }, tokenHash: string): Promise<boolean> {
+  return timingSafeEqual(await mac(secret, `start|${parsed.messageId}|${parsed.exp}|${tokenHash}`), parsed.sig);
+}

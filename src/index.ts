@@ -11,6 +11,7 @@ import { adminPages } from "./routes/admin";
 import { mediaFiles, senderApi, senderPages } from "./routes/sender";
 import { webhooks } from "./routes/webhooks";
 import { recipientApi, recipientPages } from "./routes/recipient";
+import { startPages } from "./routes/start";
 
 const app = new Hono<AppBindings>();
 
@@ -49,6 +50,7 @@ admin.get("/me", (c) => {
 
 app.route("/api/admin", admin);
 app.route("/admin", adminPages);
+app.route("/start", startPages);
 app.route("/u", senderPages);
 app.route("/api/u", senderApi);
 app.route("/media", mediaFiles);

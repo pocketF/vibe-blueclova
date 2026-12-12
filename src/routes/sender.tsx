@@ -7,6 +7,7 @@ import { loadConfig } from "../config";
 import { CONSENT_VERSION } from "../consent";
 import {
   addPendingMedia,
+  findByMessageId,
   findByUploadToken,
   getMedia,
   latestPendingMedia,
@@ -21,7 +22,7 @@ import {
 } from "../db/messages";
 import type { AppBindings, Env } from "../env";
 import { deleteMediaFile, downloadFor, playbackFor } from "../media";
-import { verifyPath } from "../lib/signed-url";
+import { parseStartAccess, verifyPath, verifyStartAccess } from "../lib/signed-url";
 import { createTusUpload, deleteVideo, getVideo, StreamConfigError } from "../stream/client";
 import { SenderPage } from "../pages/sender";
 
@@ -34,8 +35,20 @@ export const senderApi = new Hono<AppBindings>();
 
 type Ctx = Context<AppBindings>;
 
+/**
+ * 주소의 토큰은 두 가지입니다.
+ * - 주문 등록 때 만든 업로드 토큰(22자, 관리자 화면에서 직접 전달)
+ * - 고정 링크(/start)에서 주문 확인 후 받은 서명 토큰(s1.…, 며칠 뒤 만료, 링크 재발급 시 무효)
+ */
 async function load(c: Ctx): Promise<MessageRow | null> {
-  return findByUploadToken(c.env.DB, c.req.param("token") ?? "");
+  const token = c.req.param("token") ?? "";
+  const parsed = parseStartAccess(token);
+  if (!parsed) return findByUploadToken(c.env.DB, token);
+  if (!c.env.MEDIA_URL_SECRET) return null;
+  const row = await findByMessageId(c.env.DB, parsed.messageId);
+  if (!row || !(await verifyStartAccess(c.env.MEDIA_URL_SECRET, parsed, row.upload_token_hash))) return null;
+  const { upload_token_hash: _hash, ...msg } = row;
+  return msg;
 }
 
 const notFound = (c: Ctx) => c.json({ error: "링크가 올바르지 않거나 새 링크로 바뀌었습니다. 받은 문자를 다시 확인해 주세요." }, 404);
