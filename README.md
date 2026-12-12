@@ -4,6 +4,7 @@
 받는 분은 꽃과 함께 온 카드의 QR을 찍어 앱 설치나 로그인 없이 바로 재생합니다.
 
 기획 문서(PRD): https://claude.ai/artifact/LtjdTD3uMLASNQNkVgnjEe
+배포 순서(시험 환경 → 실제 서비스): [docs/DEPLOY.md](docs/DEPLOY.md)
 예전 목업은 [`legacy/`](legacy/)에 보관되어 있습니다(사용 안 함).
 
 ## 1단계 진행 상황
@@ -30,7 +31,7 @@
 | `DELETION_NOTICE_DAYS` | 3 | 삭제 3일 전 보낸 분께 다운로드 안내 |
 | `OPTION_PRICE_KRW` | (미정) | 옵션 판매가 |
 | `NO_UPLOAD_POLICY` | undecided | 미업로드 주문: refund / credit / none |
-| `BRAND_NAME` | 블루클로바 | 문자 머리말에 쓰는 매장 이름 |
+| `BRAND_NAME` | 포켓플라워 | 문자 머리말에 쓰는 매장 이름 |
 | `SMS_PROVIDER` | none | 문자 발송: none(보내지 않음) 또는 cafe24 |
 | `CAFE24_MALL_ID`, `CAFE24_CLIENT_ID` | (비어 있음) | 카페24 쇼핑몰 ID, 앱 Client ID. Client Secret은 비밀 변수 `CAFE24_CLIENT_SECRET` |
 | `CAFE24_SMS_SENDER_NO` | (비어 있음) | 카페24 발신번호의 번호(관리자 화면 "카페24 연결"에서 확인) |

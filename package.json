@@ -7,6 +7,10 @@
   "scripts": {
     "dev": "npm run build && wrangler dev",
     "db:migrate:local": "wrangler d1 migrations apply blueclova-message --local",
+    "db:migrate:staging": "wrangler d1 migrations apply blueclova-message-staging --remote --env staging",
+    "db:migrate:prod": "wrangler d1 migrations apply blueclova-message --remote --env=\"\"",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:prod": "wrangler deploy --env=\"\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p client",
     "test": "vitest run",
     "build": "esbuild client/upload.ts client/view.ts client/pack.ts --bundle --minify --target=es2020,safari15 --outdir=public/assets && cp node_modules/zxing-wasm/dist/reader/zxing_reader.wasm client/static/pack.webmanifest public/assets/",

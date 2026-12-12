@@ -22,7 +22,7 @@ export function parseLabelSize(w?: string, h?: string): LabelSize {
  * Xprinter 등 감열 라벨 프린터 드라이버에서 용지 크기를 라벨 크기와 같게 두고,
  * 브라우저 인쇄에서 여백 없음·배율 100%로 인쇄합니다.
  */
-export function LabelsPrintPage(props: { cards: { url: string; code: string }[]; size: LabelSize }) {
+export function LabelsPrintPage(props: { cards: { url: string; code: string }[]; size: LabelSize; brand: string }) {
   const { w, h } = props.size;
   const qr = Math.min(h - 4, w * 0.62);
   const css = `
@@ -64,7 +64,7 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
           <div class="label">
             <div class="qr">{raw(qrSvg(c.url))}</div>
             <div class="txt">
-              <div class="brand">blueclova 메시지</div>
+              <div class="brand">{props.brand ? `${props.brand} 메시지` : "영상·음성 메시지"}</div>
               <div class="code">
                 {c.code.slice(0, 4)}
                 <br />

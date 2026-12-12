@@ -44,12 +44,12 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="robots" content="noindex, nofollow" />
         <meta name="referrer" content="no-referrer" />
-        <title>꽃과 함께 보낼 영상·음성 메시지 · blueclova</title>
+        <title>{cfg.brandName ? `꽃과 함께 보낼 영상·음성 메시지 · ${cfg.brandName}` : "꽃과 함께 보낼 영상·음성 메시지"}</title>
         <style dangerouslySetInnerHTML={{ __html: css }} />
       </head>
       <body>
         <main>
-          <div class="brand">BLUECLOVA</div>
+          {cfg.brandName && <div class="brand">{cfg.brandName}</div>}
           {props.notFound ? (
             <>
               <h1>링크를 확인해 주세요</h1>
