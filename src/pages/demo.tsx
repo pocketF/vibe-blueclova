@@ -61,6 +61,11 @@ export function DemoFormPage(props: { cfg: ServiceConfig; error?: string }) {
           받는 분 이름 (선택)
         </label>
         <input type="text" id="recipient" name="recipient" maxlength={40} placeholder="시험 받는 분" />
+        <label class="f" for="tracking">
+          송장번호 (선택)
+        </label>
+        <input type="text" id="tracking" name="tracking" maxlength={40} inputmode="numeric" placeholder="예: 953-0295-3793" autocomplete="off" />
+        <p class="muted">실제 로젠 송장(또는 컬리 송장)을 찍어 보려면 그 송장번호를 넣으세요. 비우면 화면에 시험용 송장 QR을 만들어 드려요.</p>
         <button type="submit">시범 주문 만들기</button>
         <p class="muted">시험 사이트에서는 문자가 나가지 않고, 올린 영상은 짧은 기간 뒤 자동으로 지워져요.</p>
       </form>
@@ -76,7 +81,7 @@ export function DemoResultPage(props: {
   packUrl: string;
   packQrSvg: string;
   trackingNo: string;
-  trackingQrSvg: string;
+  trackingQrSvg: string | null;
   cardCode: string;
   qrUrl: string;
   qrSvg: string;
@@ -118,9 +123,18 @@ export function DemoResultPage(props: {
         <a class="btn" id="packLink" href={props.packUrl}>
           시범 포장 화면 열기
         </a>
-        <h2 style="margin-top:18px">송장 (시험용)</h2>
-        <p class="muted">송장번호 {props.trackingNo}</p>
-        <div class="qr" id="trackingQr" dangerouslySetInnerHTML={{ __html: props.trackingQrSvg }} />
+        {props.trackingQrSvg ? (
+          <>
+            <h2 style="margin-top:18px">송장 (시험용)</h2>
+            <p class="muted">송장번호 {props.trackingNo}</p>
+            <div class="qr" id="trackingQr" dangerouslySetInnerHTML={{ __html: props.trackingQrSvg }} />
+          </>
+        ) : (
+          <>
+            <h2 style="margin-top:18px">송장</h2>
+            <p class="muted">송장번호 {props.trackingNo}: 넣어 주신 실제 송장의 바코드를 찍으세요.</p>
+          </>
+        )}
       </div>
 
       <div class="card">

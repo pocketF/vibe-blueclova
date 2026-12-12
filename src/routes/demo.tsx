@@ -12,7 +12,7 @@ import { Hono } from "hono";
 import { sameOriginWrites } from "../auth/origin";
 import { loadConfig } from "../config";
 import { cardUrl, createBatch } from "../db/cards";
-import { createOrder } from "../db/orders";
+import { createOrder, normalizeTracking } from "../db/orders";
 import type { AppBindings } from "../env";
 import { createMiddleware } from "hono/factory";
 import { makePackApi } from "./pack";
@@ -81,6 +81,8 @@ demoPages.post("/", async (c) => {
   const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
   const phone = typeof form.phone === "string" ? form.phone.slice(0, 30) : "";
   const recipient = typeof form.recipient === "string" && form.recipient.trim() ? form.recipient.slice(0, 40) : "시험 받는 분";
+  // 실물 송장(로젠 바코드·컬리 QR)으로 시험하려면 송장번호를 직접 넣습니다. 비우면 시험용 번호를 만듭니다.
+  const ownTracking = typeof form.tracking === "string" ? normalizeTracking(form.tracking.slice(0, 60)) : null;
   const now = Date.now();
 
   // 하루 한도는 읽고 비교하지 않고, 한 문장(upsert)으로 자리를 먼저 잡아 동시 요청에도 넘지 않게 합니다.
@@ -106,14 +108,19 @@ demoPages.post("/", async (c) => {
   let trackingNo = "";
   for (let i = 0; i < 3; i++) {
     const orderNo = `TEST-${kstDate(now).replace(/-/g, "")}-${randomDigits(6)}`;
-    // 로젠택배 송장처럼 숫자 11자리(시험용은 9로 시작)
-    trackingNo = `9${randomDigits(10)}`;
+    // 직접 넣지 않았으면 로젠택배 송장처럼 숫자 11자리(시험용은 9로 시작)
+    trackingNo = ownTracking ?? `9${randomDigits(10)}`;
     order = await createOrder(
       c.env.DB,
       { orderNo, recipientName: recipient, buyerName: "시범 주문", buyerPhone: phone, shipDate: kstDate(now), trackingNo },
       { staff: actor, dataKey: c.env.DATA_KEY, now },
     );
-    if (order.ok || (order.error !== "이미 등록된 주문입니다." && order.error !== "다른 주문에 이미 있는 송장번호입니다.")) break;
+    if (order.ok) break;
+    if (order.error === "다른 주문에 이미 있는 송장번호입니다." && ownTracking) {
+      order = { ok: false, orderNo: order.orderNo, error: "이 송장번호는 이미 다른 시범 주문에 썼어요. 다른 송장으로 해 주세요." };
+      break;
+    }
+    if (order.error !== "이미 등록된 주문입니다." && order.error !== "다른 주문에 이미 있는 송장번호입니다.") break;
   }
   if (!order || !order.ok) {
     await refund();
@@ -131,7 +138,7 @@ demoPages.post("/", async (c) => {
   const qrUrl = cardUrl(base, card!.qr_token);
   const startUrl = `${base}/start?order=${encodeURIComponent(order.orderNo)}`;
   const packUrl = `${base}/demo/pack/${key}`;
-  const trackingShown = `${trackingNo.slice(0, 3)}-${trackingNo.slice(3, 7)}-${trackingNo.slice(7)}`;
+  const trackingShown = /^\d{11}$/.test(trackingNo) ? `${trackingNo.slice(0, 3)}-${trackingNo.slice(3, 7)}-${trackingNo.slice(7)}` : trackingNo;
   return c.html(
     <DemoResultPage
       cfg={cfg}
@@ -141,7 +148,7 @@ demoPages.post("/", async (c) => {
       packUrl={packUrl}
       packQrSvg={qrSvg(packUrl)}
       trackingNo={trackingShown}
-      trackingQrSvg={qrSvg(trackingNo)}
+      trackingQrSvg={ownTracking ? null : qrSvg(trackingNo)}
       cardCode={card!.short_code}
       qrUrl={qrUrl}
       qrSvg={qrSvg(qrUrl)}
