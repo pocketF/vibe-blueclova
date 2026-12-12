@@ -27,10 +27,10 @@
     // Cloudflare 계정 ID, Stream 고객 코드. 배포 전에 대표님 계정 값으로 채웁니다.
     // 비밀 값(STREAM_API_TOKEN, STREAM_SIGNING_KEY_ID, STREAM_SIGNING_JWK,
     // STREAM_WEBHOOK_SECRET, MEDIA_URL_SECRET, DATA_KEY)은 `wrangler secret put`으로만.
-    "CF_ACCOUNT_ID": "",
-    "STREAM_CUSTOMER_CODE": "",
-    // Cloudflare Access(관리자·직원 로그인). 배포 시 대표님 계정 값으로 채웁니다.
-    "ACCESS_TEAM_DOMAIN": "",
+    "CF_ACCOUNT_ID": "cd3bbfdad387eccfdb2cfff9370c6a3a",
+    "STREAM_CUSTOMER_CODE": "5tbtc4wx72reilsn",
+    // Cloudflare Access(관리자·직원 로그인). AUD는 실제 주소용 Access 앱을 만들 때 채웁니다.
+    "ACCESS_TEAM_DOMAIN": "https://pocketflower-video.cloudflareaccess.com",
     "ACCESS_AUD": "",
     // 서비스 정책 값: 코드 수정 없이 여기서 바꿉니다.
     "VIDEO_RECOMMENDED_SECONDS": "180",
@@ -65,23 +65,26 @@
     "staging": {
       "name": "blueclova-message-staging",
       "routes": [{ "pattern": "test-msg.blueclova.com", "custom_domain": true }],
+      // 예비 주소(workers.dev)도 켜 둡니다. 관리 화면은 Access 앱이 test-msg 주소의 /admin만 보호하므로
+      // 예비 주소의 /admin은 ACCESS_AUD 검증에서 막힙니다(로그인 토큰이 없음).
+      "workers_dev": true,
       "r2_buckets": [{ "binding": "AUDIO", "bucket_name": "blueclova-message-audio-staging" }],
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "blueclova-message-staging",
           // `wrangler d1 create blueclova-message-staging` 결과로 바꿉니다.
-          "database_id": "00000000-0000-0000-0000-000000000000",
+          "database_id": "f6d7b6ea-bc81-44aa-906d-819ba653a89e",
           "migrations_dir": "migrations"
         }
       ],
       "vars": {
         "ENVIRONMENT": "production",
         "PUBLIC_BASE_URL": "https://test-msg.blueclova.com",
-        "CF_ACCOUNT_ID": "",
-        "STREAM_CUSTOMER_CODE": "",
-        "ACCESS_TEAM_DOMAIN": "",
-        "ACCESS_AUD": "",
+        "CF_ACCOUNT_ID": "cd3bbfdad387eccfdb2cfff9370c6a3a",
+        "STREAM_CUSTOMER_CODE": "5tbtc4wx72reilsn",
+        "ACCESS_TEAM_DOMAIN": "https://pocketflower-video.cloudflareaccess.com",
+        "ACCESS_AUD": "01bde9870e7f24f5750017d3fc48f37099f854bac19c610af194d7b14739b9ca",
         "VIDEO_RECOMMENDED_SECONDS": "180",
         "VIDEO_MAX_SECONDS": "300",
         "RETENTION_AFTER_FIRST_VIEW_DAYS": "1",

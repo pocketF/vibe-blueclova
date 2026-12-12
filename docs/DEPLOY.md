@@ -8,9 +8,9 @@
 ## 0. 대표님이 Cloudflare 화면에서 할 일 (한 번)
 1. Stream 켜기, 계정 ID와 Stream 고객 코드(customer-XXXX의 XXXX) 확인
 2. API 토큰 만들기: 권한 `Stream:Edit` 하나만 (이름 예: blueclova-stream)
-3. Zero Trust(Access): 앱 하나에 경로 4개 보호, 직원 이메일만 허용
-   `msg.blueclova.com/admin`, `msg.blueclova.com/api/admin`, `test-msg.blueclova.com/admin`, `test-msg.blueclova.com/api/admin`
-   팀 도메인과 AUD 태그 확인
+3. Zero Trust(Access): 팀 `pocketflower-video`. 환경마다 셀프 호스팅 앱 하나(공개 호스트 이름 + 경로 `admin`, `api/admin`), 직원 이메일만 허용.
+   Worker 화면의 "Access" 탭(Worker 전체 보호)은 손님 화면까지 막으므로 쓰지 않습니다.
+   시험 환경 앱 `test-msg`는 만들어 두었고 AUD가 wrangler.jsonc env.staging에 있습니다. 실제 서비스 앱(msg.blueclova.com)의 AUD는 최상위 `ACCESS_AUD`에 넣습니다.
 
 ## 1. 시험 환경 (명령은 저장소 폴더에서)
 ```sh
