@@ -152,6 +152,7 @@ function setBar(ratio: number, text: string) {
 
 async function uploadVideo(file: File) {
   setError("upload-err", null);
+  show("pickVideoFiles", false);
   const dur = await durationOf(file, "video");
   const maxSeconds = state.limits.maxSeconds;
   const maxVideoBytes = state.limits.maxVideoBytes;
@@ -167,7 +168,8 @@ async function uploadVideo(file: File) {
   if (typeof readCheck === "string") {
     uploading(false);
     clientLog("error", file, { sent: 0, seconds: (Date.now() - started) / 1000, message: `read ${readCheck}` });
-    return setError("upload-err", "이 영상 파일을 휴대폰에서 읽지 못했어요. 카메라로 바로 찍어 올리거나, 갤러리 대신 '내 파일' 앱에서 다시 골라 주세요.");
+    show("pickVideoFiles", true);
+    return setError("upload-err", "이 휴대폰에서는 앨범의 이 영상을 읽지 못했어요. 아래 '내 파일에서 영상 고르기'로 같은 영상을 다시 골라 주세요(보통 '내 파일' → 동영상 또는 DCIM 폴더). 안 되면 '영상 촬영하기'로 바로 찍어 올려 주세요.");
   }
   let sentBytes = 0;
   const lock = await keepScreenOn();
@@ -495,6 +497,18 @@ function wireUpload() {
     const f = videoFile.files?.[0];
     videoFile.value = "";
     if (f) uploadVideo(f);
+  });
+  const videoAnyFile = $("videoAnyFile") as HTMLInputElement;
+  $("pickVideoFiles").addEventListener("click", () => videoAnyFile.click());
+  videoAnyFile.addEventListener("change", () => {
+    const f = videoAnyFile.files?.[0];
+    videoAnyFile.value = "";
+    if (!f) return;
+    // 종류를 묻지 않는 선택 창이라 영상이 아닌 파일도 고를 수 있습니다.
+    if (!f.type.startsWith("video/") && !/\.(mp4|mov|m4v|3gp|webm|mkv)$/i.test(f.name)) {
+      return setError("upload-err", "영상 파일이 아니에요. 동영상을 골라 주세요.");
+    }
+    uploadVideo(f);
   });
   audioFile.addEventListener("change", async () => {
     const f = audioFile.files?.[0];
