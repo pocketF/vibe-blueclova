@@ -216,7 +216,7 @@ demoPages.get("/r/:key/label", async (c) => {
   const base = c.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
   c.header("Cache-Control", "no-store");
   return c.html(
-    <LabelsPrintPage cards={[{ url: cardUrl(base, card.qr_token), code: card.short_code }]} size={parseLabelSize(c.req.query("w"), c.req.query("h"))} brand={loadConfig(c.env).brandName} />,
+    <LabelsPrintPage cards={[{ url: cardUrl(base, card.qr_token), code: card.short_code }]} size={parseLabelSize(c.req.query("w"), c.req.query("h"), c.req.query("r"))} brand={loadConfig(c.env).brandName} />,
   );
 });
 
@@ -362,7 +362,7 @@ demoPages.get("/b/:key/stickers", async (c) => {
     <LabelsPrintPage
       title={perOrder ? "주문별 QR 스티커 인쇄" : undefined}
       cards={items}
-      size={parseLabelSize(c.req.query("w"), c.req.query("h"))}
+      size={parseLabelSize(c.req.query("w"), c.req.query("h"), c.req.query("r"))}
       brand={brand}
     />,
   );
@@ -378,7 +378,7 @@ demoPages.get("/b/:key/invoices", async (c) => {
     <LabelsPrintPage
       title="시험 송장 인쇄"
       cards={orders.map((o, i) => ({ url: o.tracking_no, code: "", lines: ["시험 송장", `${i + 1}번`, trackingTail(o.tracking_no)] }))}
-      size={parseLabelSize(c.req.query("w"), c.req.query("h"))}
+      size={parseLabelSize(c.req.query("w"), c.req.query("h"), c.req.query("r"))}
       brand={loadConfig(c.env).brandName}
     />,
   );
