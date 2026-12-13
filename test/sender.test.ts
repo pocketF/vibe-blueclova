@@ -340,3 +340,26 @@ describe("Stream webhook", () => {
     ]);
   });
 });
+
+describe("upload client log", () => {
+  it("휴대폰 업로드 문제 기록을 남기고, 1시간에 20건까지만 저장합니다", async () => {
+    const o = await newOrder("LOG-1");
+    const post = (body: unknown) =>
+      req(`/api/u/${o.uploadToken}/client-log`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (Linux; Android 14; SM-S918N)" }, body: JSON.stringify(body) });
+    expect((await post({ event: "stall", fileType: "video/mp4", fileSize: 33524554, sent: 0, seconds: 45 })).status).toBe(204);
+    const row = await env.DB.prepare(`SELECT detail FROM events WHERE type = 'upload.client' AND order_id = ?`).bind(o.orderId).first<{ detail: string }>();
+    expect(JSON.parse(row!.detail)).toMatchObject({ event: "stall", fileSize: 33524554, ua: expect.stringContaining("Android") });
+    expect((await post({ event: "nope" })).status).toBe(400);
+    // 오류 문구 속 업로드 토큰·Stream 업로드 주소는 저장하지 않습니다.
+    await post({ event: "error", message: `tus: failed to create upload, caused by [object], originated from request (method: POST, url: https://msg.test/api/u/${o.uploadToken}/tus, response code: n/a) and https://upload.videodelivery.net/tus/abc123?tusv2=true; /api/u/${o.uploadToken}/tus` });
+    const all = await env.DB.prepare(`SELECT detail FROM events WHERE type = 'upload.client' AND order_id = ?`).bind(o.orderId).all<{ detail: string }>();
+    const last = all.results.map((r) => r.detail).join("\n");
+    expect(last).not.toContain(o.uploadToken);
+    expect(last).not.toContain("abc123");
+    expect(last).toContain("msg.test/api/…");
+    for (let i = 0; i < 25; i++) await post({ event: "error", message: "x".repeat(1000) });
+    const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM events WHERE type = 'upload.client' AND order_id = ?`).bind(o.orderId).first<{ n: number }>();
+    expect(n!.n).toBe(20);
+    expect((await req(`/api/u/AAAAAAAAAAAAAAAAAAAAAA/client-log`, { method: "POST", body: "{}" })).status).toBe(404);
+  });
+});

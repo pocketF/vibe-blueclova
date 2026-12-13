@@ -65,6 +65,9 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
             <input name="h" type="number" min="20" max="100" value={String(h)} />
             mm <button type="submit">적용</button>
           </form>
+          <span style="margin-left:12px">
+            자주 쓰는 크기: <a href="?w=40&h=30">40×30</a> · <a href="?w=40&h=20">40×20</a>
+          </span>
           <br />
           인쇄 창에서 프린터는 라벨 프린터, 용지 크기는 라벨과 같게, 여백 없음, 배율 100%(실제 크기)로 맞춰 주세요. 처음에는 2~3장만
           시험 인쇄한 뒤 폰 카메라로 QR이 열리는지 확인하세요.

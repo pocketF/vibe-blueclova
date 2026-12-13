@@ -156,25 +156,56 @@ async function uploadVideo(file: File) {
   }
   if (file.size > maxVideoBytes) return setError("upload-err", "파일이 너무 커요(최대 2GB). 화질을 낮춰 다시 찍어 주세요.");
   uploading(true);
+  const started = Date.now();
+  let sentBytes = 0;
+  const lock = await keepScreenOn();
+  // 0%에서 오래 멈추면(휴대폰이 파일을 준비하는 중이거나 전송이 막힘) 안내를 바꾸고, 원인을 알 수 있게 기록을 남깁니다.
+  let stallLogged = false;
+  const watch = setInterval(() => {
+    const secs = (Date.now() - started) / 1000;
+    if (sentBytes === 0 && secs >= 15) {
+      setBar(0, "올리는 중… 0% · 휴대폰이 파일을 준비하고 있어요. 와이파이에서 화면을 켜 둔 채 잠시 기다려 주세요.");
+    }
+    if (sentBytes === 0 && secs >= 45 && !stallLogged) {
+      stallLogged = true;
+      clientLog("stall", file, { sent: 0, seconds: secs });
+    }
+  }, 3000);
   await new Promise<void>((resolve) => {
     const upload = new tus.Upload(file, {
       endpoint: `${api}/tus`,
-      chunkSize: 50 * 1024 * 1024,
+      // 휴대폰 망에서 끊겨도 처음부터 다시 보내지 않고 진행률도 자주 오르도록 10MB씩(Stream: 5MB 이상, 256KiB 배수).
+      chunkSize: 10 * 1024 * 1024,
       retryDelays: [0, 2000, 5000, 10000, 20000, 30000],
       metadata: { filetype: file.type || "video/mp4" },
       removeFingerprintOnSuccess: true,
-      onProgress: (sent, total) => setBar(sent / total, `올리는 중… ${Math.round((sent / total) * 100)}%`),
+      onProgress: (sent, total) => {
+        sentBytes = sent;
+        setBar(sent / total, `올리는 중… ${Math.round((sent / total) * 100)}%`);
+      },
       onError: (err) => {
+        clearInterval(watch);
+        lock?.release().catch(() => {});
         uploading(false);
         const body = (err as tus.DetailedError).originalResponse?.getBody?.();
         let msg = "업로드가 끊겼어요. 같은 파일을 다시 고르면 이어서 올라가요.";
         try {
           if (body) msg = JSON.parse(body).error ?? msg;
         } catch {}
+        // 오류 문구에는 업로드 주소(토큰)가 들어 있으므로 주소는 지우고 보냅니다(서버도 한 번 더 지움).
+        const raw = String((err as Error)?.message ?? err);
+        clientLog("error", file, {
+          sent: sentBytes,
+          seconds: (Date.now() - started) / 1000,
+          message: raw.replace(/https?:\/\/\S+/g, "[주소]").replace(/\/api\/u\/\S+/g, "[주소]"),
+        });
         setError("upload-err", msg);
         resolve();
       },
       onSuccess: () => {
+        clearInterval(watch);
+        lock?.release().catch(() => {});
+        if (stallLogged) clientLog("done", file, { sent: file.size, seconds: (Date.now() - started) / 1000 });
         uploading(false);
         resolve();
         refresh();
@@ -185,6 +216,26 @@ async function uploadVideo(file: File) {
       upload.start();
     });
   });
+}
+
+/** 올리는 동안 화면이 꺼지지 않게(안드로이드 크롬은 화면이 꺼지면 전송을 멈추기도 함). 지원하지 않으면 그냥 넘어갑니다. */
+async function keepScreenOn(): Promise<{ release(): Promise<void> } | null> {
+  try {
+    const wl = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
+    return wl ? await wl.request("screen") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 업로드 문제 기록(서버 events에 남음). 실패해도 화면에는 영향 없음. */
+function clientLog(event: "stall" | "error" | "done", file: File, extra: { sent?: number; seconds?: number; message?: string }) {
+  fetch(`${api}/client-log`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event, fileType: file.type, fileSize: file.size, ...extra }),
+    keepalive: true,
+  }).catch(() => {});
 }
 
 async function uploadAudio(blob: Blob, seconds: number | null) {
