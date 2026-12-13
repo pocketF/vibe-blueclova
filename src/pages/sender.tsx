@@ -140,6 +140,7 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                 {/* 안드로이드 크롬은 위 선택 창이 보관함부터 열리므로, 카메라를 바로 여는 입력을 따로 둡니다. */}
                 <input type="file" id="videoCapture" accept="video/*" capture="environment" class="hidden" />
                 <input type="file" id="audioFile" accept="audio/*" class="hidden" />
+                <input type="file" id="videoAnyFile" class="hidden" />
 
                 <div id="recorder" class="hidden">
                   <div class="rec">
@@ -159,6 +160,11 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                   <div class="muted">화면을 닫지 말아 주세요. 끊기면 같은 파일을 다시 고르면 이어서 올라가요.</div>
                 </div>
                 <div id="upload-err" class="err hidden"></div>
+                {/* 일부 안드로이드는 갤러리(앨범)에서 고른 영상을 크롬이 읽지 못합니다(NotReadableError).
+                    그때만 보이는 버튼: 파일 종류를 묻지 않는 선택 창을 열면 '내 파일' 등 다른 앱으로 고를 수 있습니다. */}
+                <button class="ghost wide hidden" type="button" id="pickVideoFiles" style="margin-top:10px;width:100%">
+                  📁 내 파일에서 영상 고르기
+                </button>
               </section>
 
               <section class="card hidden" id="step-done">
