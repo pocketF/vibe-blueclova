@@ -69,7 +69,7 @@ demoPackApi.use("/:key/*", async (c, next) => {
 demoPackApi.route("/:key", makePackApi());
 
 /** 한국 날짜 기준 오늘 0시(UTC 밀리초) */
-function kstDayStart(now: number): number {
+export function kstDayStart(now: number): number {
   return Date.parse(`${kstDate(now)}T00:00:00+09:00`);
 }
 

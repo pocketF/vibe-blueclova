@@ -133,7 +133,9 @@ function saveWithLink(file: File) {
 async function shareToPhotos(file: File) {
   try {
     await navigator.share({ files: [file] });
-    $("dlMsg").textContent = "";
+    // 공유 창에서 무엇을 골랐는지는 알 수 없어서, 저장했을 때 기준으로 안내합니다.
+    $("dlMsg").textContent = "✅ 저장했어요. 사진 앱(보관함)에서 확인해 보세요.";
+    ($("dlMsg") as HTMLElement).style.color = "#3182f6";
   } catch (err) {
     if ((err as Error)?.name === "AbortError") return; // 공유 창을 닫음
     saveWithLink(file); // 공유가 안 되면 파일로 받기

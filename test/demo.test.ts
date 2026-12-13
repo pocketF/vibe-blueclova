@@ -2,7 +2,7 @@ import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:
 import { beforeEach, describe, expect, it } from "vitest";
 import app from "../src/index";
 import type { Env } from "../src/env";
-import { DEMO_ACTOR_PREFIX, DEMO_DAILY_LIMIT, demoActor } from "../src/routes/demo";
+import { DEMO_ACTOR_PREFIX, DEMO_DAILY_LIMIT, demoActor, kstDayStart } from "../src/routes/demo";
 import { createOrder } from "../src/db/orders";
 import { createBatch } from "../src/db/cards";
 import { kstDate } from "../src/lib/time";
@@ -255,7 +255,8 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     const after = await env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE created_by LIKE ? || '%'`).bind(DEMO_ACTOR_PREFIX).first<{ n: number }>();
     expect(after!.n).toBe(DEMO_DAILY_LIMIT);
     // 정리 작업이 돌아도 그날 한도 기록은 남습니다.
-    await pruneVerifyAttempts(env.DB, Date.now() + 61 * 60_000);
+    // (한국 시각 23시 이후에 돌리면 61분 뒤가 다음 날이 되어 그날 기록이 정상적으로 지워지므로, 같은 날 안에서 확인합니다.)
+    await pruneVerifyAttempts(env.DB, Math.min(Date.now() + 61 * 60_000, kstDayStart(Date.now()) + 86_400_000 - 1));
     expect((await post({ phone: "010-1234-5678" })).status).toBe(429);
   });
 
