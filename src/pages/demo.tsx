@@ -238,13 +238,17 @@ export function DemoResultPage(props: {
 
       <section class="tab card" data-tab="view">
         <h2>3. 받는 분: QR 찍어 영상 보기</h2>
-        <p class="muted">
-          포장 연결이 끝난 뒤, 휴대폰 기본 카메라로 카드 스티커 QR을 찍거나 아래 버튼을 누르세요. 영상이 재생되고 저장도 할 수 있어요.
-          {!p.packed && " (아직 포장 연결 전이라 지금 열면 준비 중으로 보여요)"}
+        <p>
+          받는 분이 되어 <strong>휴대폰 기본 카메라로 아래 QR을 찍어</strong> 보세요(꽃에 붙는 카드 스티커와 같은 QR이에요). 인쇄한 스티커가 있으면 그걸 찍어도 돼요.
+          {!p.packed && " 아직 포장 연결 전이라 지금 찍으면 준비 중으로 보여요."}
         </p>
-        <a class="btn" id="qrLink" href={props.qrUrl} target="_blank" rel="noopener">
-          받는 분 화면 열기
-        </a>
+        <div class="qr" id="viewQr" dangerouslySetInnerHTML={{ __html: props.qrSvg }} />
+        <p class="muted" style="text-align:center;margin-top:8px">
+          이 화면을 휴대폰으로 보고 있어서 찍을 수 없으면:{" "}
+          <a id="qrLink" href={props.qrUrl} target="_blank" rel="noopener">
+            QR 없이 바로 열기
+          </a>
+        </p>
       </section>
     </Shell>
   );
