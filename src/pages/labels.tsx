@@ -22,7 +22,16 @@ export function parseLabelSize(w?: string, h?: string): LabelSize {
  * Xprinter 등 감열 라벨 프린터 드라이버에서 용지 크기를 라벨 크기와 같게 두고,
  * 브라우저 인쇄에서 여백 없음·배율 100%로 인쇄합니다.
  */
-export function LabelsPrintPage(props: { cards: { url: string; code: string }[]; size: LabelSize; brand: string }) {
+export interface LabelItem {
+  /** QR에 담을 값 */
+  url: string;
+  /** 카드 코드(XXXX-XXXX). lines가 없을 때 두 줄로 나눠 크게 찍습니다. */
+  code: string;
+  /** 지정하면 브랜드·코드 대신 이 글줄을 찍습니다(첫 줄 작게, 나머지 굵게). 시험 송장 라벨용. */
+  lines?: string[];
+}
+
+export function LabelsPrintPage(props: { cards: LabelItem[]; size: LabelSize; brand: string; title?: string }) {
   const { w, h } = props.size;
   const qr = Math.min(h - 4, w * 0.62);
   const css = `
@@ -44,7 +53,7 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
       <head>
         <meta charset="utf-8" />
         <meta name="robots" content="noindex, nofollow" />
-        <title>QR 스티커 인쇄 ({props.cards.length}장)</title>
+        <title>{props.title ?? "QR 스티커 인쇄"} ({props.cards.length}장)</title>
         <style dangerouslySetInnerHTML={{ __html: css }} />
       </head>
       <body>
@@ -63,14 +72,23 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
         {props.cards.map((c) => (
           <div class="label">
             <div class="qr">{raw(qrSvg(c.url))}</div>
-            <div class="txt">
-              <div class="brand">{props.brand ? `${props.brand} 메시지` : "영상·음성 메시지"}</div>
-              <div class="code">
-                {c.code.slice(0, 4)}
-                <br />
-                {c.code.slice(5)}
+            {c.lines ? (
+              <div class="txt">
+                <div class="brand">{c.lines[0]}</div>
+                {c.lines.slice(1).map((l) => (
+                  <div class="code">{l}</div>
+                ))}
               </div>
-            </div>
+            ) : (
+              <div class="txt">
+                <div class="brand">{props.brand ? `${props.brand} 메시지` : "영상·음성 메시지"}</div>
+                <div class="code">
+                  {c.code.slice(0, 4)}
+                  <br />
+                  {c.code.slice(5)}
+                </div>
+              </div>
+            )}
           </div>
         ))}
       </body>

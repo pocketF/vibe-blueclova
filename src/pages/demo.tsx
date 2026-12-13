@@ -15,6 +15,10 @@ button,a.btn{display:block;text-align:center;text-decoration:none;font:inherit;b
 .muted{color:#8b95a1;font-size:13px}.big{font-size:20px;font-weight:700;letter-spacing:.02em}
 .qr{width:220px;height:220px;margin:8px auto;display:block}.qr svg{width:100%;height:100%;display:block}
 ol{padding-left:20px;margin:6px 0}
+label.opt{display:block;border:1px solid #e5e8eb;border-radius:12px;padding:12px;margin-top:8px}label.opt input{width:auto;margin-right:6px}label.opt span{display:block;margin-top:4px}
+a.btn.soft{background:#f2f4f6;color:#4e5968}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px 4px;border-bottom:1px solid #f2f4f6}th{color:#8b95a1;font-weight:600}
+.mono{font-family:ui-monospace,Menlo,monospace}.ok{color:#03b26c;font-weight:700}
 `;
 
 function Shell(props: { cfg: ServiceConfig; children: unknown }) {
@@ -40,7 +44,7 @@ function Shell(props: { cfg: ServiceConfig; children: unknown }) {
   );
 }
 
-export function DemoFormPage(props: { cfg: ServiceConfig; error?: string }) {
+export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchError?: string }) {
   return (
     <Shell cfg={props.cfg}>
       <h1>시범 주문 만들기</h1>
@@ -68,6 +72,34 @@ export function DemoFormPage(props: { cfg: ServiceConfig; error?: string }) {
         <p class="muted">실제 로젠 송장(또는 컬리 송장)을 찍어 보려면 그 송장번호를 넣으세요. 비우면 화면에 시험용 송장 QR을 만들어 드려요.</p>
         <button type="submit">시범 주문 만들기</button>
         <p class="muted">시험 사이트에서는 문자가 나가지 않고, 올린 영상은 짧은 기간 뒤 자동으로 지워져요.</p>
+      </form>
+
+      <form class="card" method="post" action="/demo/batch" id="batchForm">
+        <h2>QR 스티커 여러 장 출력 시험</h2>
+        <p class="muted">시범 주문 여러 건과 서로 다른 QR 스티커를 한 번에 만들어, 라벨 프린터로 뽑아 볼 수 있어요.</p>
+        {props.batchError && (
+          <div class="err" role="alert">
+            {props.batchError}
+          </div>
+        )}
+        <label class="f" for="bphone">
+          주문자 휴대폰 번호
+        </label>
+        <input type="tel" id="bphone" name="phone" required maxlength={20} inputmode="numeric" placeholder="010-0000-0000" />
+        <label class="f" for="count">
+          장수 (1~10)
+        </label>
+        <input type="number" id="count" name="count" min="1" max="10" value="10" required />
+        <label class="f">방식</label>
+        <label class="opt">
+          <input type="radio" name="mode" value="premap" checked /> <b>미리 뽑아 두고 포장 때 연결</b>
+          <span class="muted">스티커와 시험 송장을 뽑고, 포장 화면에서 송장 → 스티커 순서로 찍어 연결해요.</span>
+        </label>
+        <label class="opt">
+          <input type="radio" name="mode" value="perorder" /> <b>주문마다 바로 출력</b>
+          <span class="muted">스티커가 처음부터 주문에 연결돼 있어요. 라벨의 번호를 보고 그 주문에 붙이기만 하면 돼요.</span>
+        </label>
+        <button type="submit">시범 주문과 스티커 만들기</button>
       </form>
     </Shell>
   );
@@ -166,6 +198,88 @@ export function DemoResultPage(props: {
         <a class="btn" id="qrLink" href={props.qrUrl}>
           받는 분 화면 열기
         </a>
+      </div>
+    </Shell>
+  );
+}
+
+export function DemoBatchPage(props: {
+  cfg: ServiceConfig;
+  perOrder: boolean;
+  stickersUrl: string;
+  invoicesUrl: string;
+  packUrl: string;
+  packQrSvg: string;
+  cardCount: number;
+  rows: { n: number; orderNo: string; trackingTail: string; startUrl: string; cardCode: string | null; cardUrl: string | null; uploaded: boolean; viewed: boolean }[];
+}) {
+  const linked = props.rows.filter((r) => r.cardCode).length;
+  return (
+    <Shell cfg={props.cfg}>
+      <h1>{props.perOrder ? "주문마다 바로 출력" : "미리 뽑아 두고 포장 때 연결"}</h1>
+      <p class="lead">
+        시범 주문 {props.rows.length}건, QR 스티커 {props.cardCount}장을 만들었어요. 이 화면은 새로고침하면 연결 상태가 바뀌어요.
+      </p>
+
+      {props.perOrder ? (
+        <div class="card">
+          <h2>순서</h2>
+          <ol>
+            <li>아래 "주문별 QR 스티커 인쇄"로 {props.rows.length}장을 뽑아요. 라벨마다 주문 번호(1번, 2번…)와 송장 끝 4자리가 찍혀요.</li>
+            <li>번호를 보고 그 주문 꽃에 붙여요. 스캔은 필요 없어요.</li>
+            <li>휴대폰으로 스티커 QR을 찍어, 아래 표의 그 번호 주문으로 열리는지 확인해요.</li>
+          </ol>
+          <a class="btn" id="stickersLink" href={props.stickersUrl} target="_blank" rel="noopener">
+            주문별 QR 스티커 인쇄 ({props.rows.length}장)
+          </a>
+        </div>
+      ) : (
+        <div class="card">
+          <h2>순서</h2>
+          <ol>
+            <li>"QR 스티커 인쇄"로 서로 다른 스티커 {props.cardCount}장, "시험 송장 인쇄"로 송장 {props.rows.length}장을 뽑아요. 둘 다 같은 라벨 프린터에서 나와요.</li>
+            <li>휴대폰으로 아래 QR을 찍어 시범 포장 화면을 열고 "카메라 켜기"를 눌러요.</li>
+            <li>시험 송장 하나 → 아무 스티커 하나 순서로 찍어요. 10건 모두 반복해요.</li>
+            <li>이 화면을 새로고침하면 각 주문에 어떤 스티커가 연결됐는지 보여요.</li>
+          </ol>
+          <a class="btn" id="stickersLink" href={props.stickersUrl} target="_blank" rel="noopener">
+            QR 스티커 인쇄 ({props.cardCount}장)
+          </a>
+          <a class="btn soft" id="invoicesLink" href={props.invoicesUrl} target="_blank" rel="noopener">
+            시험 송장 인쇄 ({props.rows.length}장)
+          </a>
+          <div class="qr" dangerouslySetInnerHTML={{ __html: props.packQrSvg }} />
+          <a class="btn soft" id="packLink" href={props.packUrl}>
+            시범 포장 화면 열기
+          </a>
+        </div>
+      )}
+
+      <div class="card">
+        <h2>
+          주문과 스티커 연결 {linked}/{props.rows.length}
+        </h2>
+        <table id="rows">
+          <thead>
+            <tr>
+              <th>번호</th>
+              <th>송장</th>
+              <th>스티커</th>
+              <th>영상</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.rows.map((r) => (
+              <tr>
+                <td>{r.n}번</td>
+                <td class="mono">…{r.trackingTail}</td>
+                <td class="mono">{r.cardCode ? (r.cardUrl ? <a href={r.cardUrl}>{r.cardCode}</a> : r.cardCode) : <span class="muted">아직</span>}</td>
+                <td>{r.viewed ? <span class="ok">재생됨</span> : r.uploaded ? "올림" : <a href={r.startUrl}>올리기</a>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p class="muted">영상까지 시험하려면 "올리기"를 눌러 그 주문에 영상이나 음성을 올리세요. 주문자 휴대폰 번호는 만들 때 넣은 번호예요.</p>
       </div>
     </Shell>
   );
