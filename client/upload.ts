@@ -151,27 +151,52 @@ function setBar(ratio: number, text: string) {
   $("progressText").textContent = text;
 }
 
-async function uploadVideo(file: File) {
+/**
+ * 고른 파일을 바로 브라우저 안의 사본(Blob)으로 옮깁니다(4MB씩, 실패하면 다시 읽기).
+ * 안드로이드 크롬은 앨범·내 파일에서 고른 파일을 원본 앱(content://)에 대한 참조로만 들고 있어서,
+ * 시간이 지나면(올리는 도중) 읽기 권한이 사라져 NotReadableError가 납니다(12-13: 앞부분은 읽혔는데
+ * 20초 뒤 첫 조각에서 실패). 고른 직후에 다 읽어 두면 이후 업로드는 사본만 씁니다.
+ */
+const COPY_LIMIT = 1024 * 1024 * 1024; // 1GB보다 크면 사본을 만들지 않고 원본으로 올림
+async function copyFile(file: File, onProgress: (pct: number) => void): Promise<File | string> {
+  if (file.size > COPY_LIMIT) return file;
+  const step = 4 * 1024 * 1024;
+  const parts: Blob[] = [];
+  for (let start = 0; start < file.size; start += step) {
+    const bytes = await readBytes(file, start, Math.min(file.size, start + step), 20_000);
+    if (typeof bytes === "string") return bytes;
+    parts.push(new Blob([bytes as BlobPart]));
+    onProgress(Math.min(100, Math.round(((start + step) / file.size) * 100)));
+  }
+  return new File(parts, file.name, { type: file.type, lastModified: file.lastModified });
+}
+
+async function uploadVideo(picked: File) {
   setError("upload-err", null);
   show("pickVideoFiles", false);
+  uploading(true);
+  const started = Date.now();
+  setBar(0, "영상 준비 중…");
+  const copied = await copyFile(picked, (p) => setBar(0, `영상 준비 중… ${p}%`));
+  if (typeof copied === "string") {
+    uploading(false);
+    clientLog("error", picked, { sent: 0, seconds: (Date.now() - started) / 1000, message: `read ${copied} via=${lastPicker}` });
+    show("pickVideoFiles", true);
+    return setError("upload-err", "이 휴대폰에서는 앨범의 이 영상을 읽지 못했어요. 아래 '내 파일에서 영상 고르기'로 같은 영상을 다시 골라 주세요(보통 '내 파일' → 동영상 또는 DCIM 폴더). 안 되면 '영상 촬영하기'로 바로 찍어 올려 주세요.");
+  }
+  const file = copied;
   const dur = await durationOf(file, "video");
   const maxSeconds = state.limits.maxSeconds;
   const maxVideoBytes = state.limits.maxVideoBytes;
   if (dur !== null && dur > maxSeconds + 1) {
+    uploading(false);
     return setError("upload-err", `영상이 ${fmt(dur)}이에요. ${Math.floor(maxSeconds / 60)}분 이내로 잘라서 올려 주세요.`);
   }
-  if (file.size > maxVideoBytes) return setError("upload-err", "파일이 너무 커요(최대 2GB). 화질을 낮춰 다시 찍어 주세요.");
-  uploading(true);
-  const started = Date.now();
-  // 먼저 파일 앞부분을 실제로 읽어 봅니다. 일부 안드로이드는 갤러리에서 고른 파일을 브라우저가 읽지 못해
-  // 전송이 0바이트에서 '연결 실패'처럼 끝나므로, 그 경우를 분명히 알리고 기록합니다.
-  const readCheck = await readBytes(file, 0, Math.min(file.size, 1024 * 1024), 20_000);
-  if (typeof readCheck === "string") {
+  if (file.size > maxVideoBytes) {
     uploading(false);
-    clientLog("error", file, { sent: 0, seconds: (Date.now() - started) / 1000, message: `read ${readCheck}` });
-    show("pickVideoFiles", true);
-    return setError("upload-err", "이 휴대폰에서는 앨범의 이 영상을 읽지 못했어요. 아래 '내 파일에서 영상 고르기'로 같은 영상을 다시 골라 주세요(보통 '내 파일' → 동영상 또는 DCIM 폴더). 안 되면 '영상 촬영하기'로 바로 찍어 올려 주세요.");
+    return setError("upload-err", "파일이 너무 커요(최대 2GB). 화질을 낮춰 다시 찍어 주세요.");
   }
+  setBar(0, "올리는 중…");
   let sentBytes = 0;
   const lock = await keepScreenOn();
   // 0%에서 오래 멈추면(휴대폰이 파일을 준비하는 중이거나 전송이 막힘) 안내를 바꾸고, 원인을 알 수 있게 기록을 남깁니다.
@@ -287,7 +312,18 @@ interface Slot {
 type Attempt = { ok: true } | { ok: false; sent: number; status: number; message: string; userMessage?: string };
 
 /** 파일의 [start, end) 구간을 읽습니다. 실패하거나 시간이 지나면 이유 문자열을 돌려줍니다. */
+/** 읽기가 잠깐 거부될 때(안드로이드 원본 앱이 아직 파일을 내주는 중 등) 0.25·0.5·1초 쉬고 다시 읽습니다. */
 async function readBytes(file: Blob, start: number, end: number, timeoutMs: number): Promise<Uint8Array | string> {
+  let r = await readOnce(file, start, end, timeoutMs);
+  for (const wait of [250, 500, 1000]) {
+    if (typeof r !== "string" || r === "timeout") return r;
+    await new Promise((ok) => setTimeout(ok, wait));
+    r = await readOnce(file, start, end, timeoutMs);
+  }
+  return r;
+}
+
+async function readOnce(file: Blob, start: number, end: number, timeoutMs: number): Promise<Uint8Array | string> {
   let timer: number | undefined;
   try {
     const timeout = new Promise<string>((resolve) => {
@@ -480,31 +516,41 @@ async function startRecording() {
   recorder.start(1000);
 }
 
+/**
+ * 파일 선택 창을 엽니다. 같은 파일을 다시 고를 수 있게 값은 "열기 직전에" 비웁니다.
+ * 고른 직후에 비우면 안 됩니다: 안드로이드 크롬은 앨범·내 파일에서 고른 파일을 원본(content://)에 대한
+ * 참조로만 들고 있어서, 입력 값을 비우면 그 참조의 읽기 권한이 사라져 NotReadableError가 납니다
+ * (카메라로 찍은 파일은 크롬이 직접 가진 파일이라 괜찮았음). 2026-12-13 안드로이드 10 확인.
+ */
+let lastPicker = "";
+function openPicker(input: HTMLInputElement) {
+  lastPicker = input.id;
+  input.value = "";
+  input.click();
+}
+
 function wireUpload() {
   const videoFile = $("videoFile") as HTMLInputElement;
   const audioFile = $("audioFile") as HTMLInputElement;
-  $("pickVideo").addEventListener("click", () => videoFile.click());
+  $("pickVideo").addEventListener("click", () => openPicker(videoFile));
   const videoCapture = $("videoCapture") as HTMLInputElement;
-  $("captureVideo").addEventListener("click", () => videoCapture.click());
+  $("captureVideo").addEventListener("click", () => openPicker(videoCapture));
   videoCapture.addEventListener("change", () => {
     const f = videoCapture.files?.[0];
-    videoCapture.value = "";
     if (f) uploadVideo(f);
   });
   $("pickAudio").addEventListener("click", (e) => {
     e.preventDefault();
-    audioFile.click();
+    openPicker(audioFile);
   });
   videoFile.addEventListener("change", () => {
     const f = videoFile.files?.[0];
-    videoFile.value = "";
     if (f) uploadVideo(f);
   });
   const videoAnyFile = $("videoAnyFile") as HTMLInputElement;
-  $("pickVideoFiles").addEventListener("click", () => videoAnyFile.click());
+  $("pickVideoFiles").addEventListener("click", () => openPicker(videoAnyFile));
   videoAnyFile.addEventListener("change", () => {
     const f = videoAnyFile.files?.[0];
-    videoAnyFile.value = "";
     if (!f) return;
     // 종류를 묻지 않는 선택 창이라 영상이 아닌 파일도 고를 수 있습니다.
     if (!f.type.startsWith("video/") && !/\.(mp4|mov|m4v|3gp|webm|mkv)$/i.test(f.name)) {
@@ -514,7 +560,6 @@ function wireUpload() {
   });
   audioFile.addEventListener("change", async () => {
     const f = audioFile.files?.[0];
-    audioFile.value = "";
     if (f) uploadAudio(f, await durationOf(f, "audio"));
   });
   $("startRec").addEventListener("click", startRecording);
