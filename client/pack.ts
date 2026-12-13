@@ -320,9 +320,16 @@ async function openStreamOnce(): Promise<boolean> {
   for (const [i, wait] of [0, 500, 1000, 2000].entries()) {
     if (wait) await sleep(wait);
     try {
+      // 8초 안에 안 열리면 포기하되, 늦게 열린 카메라는 바로 꺼서 다음 시도를 막지 않게 합니다.
+      let timedOut = false;
+      const asking = navigator.mediaDevices.getUserMedia(i < 3 ? hd : plain);
+      asking.then((late) => timedOut && late.getTracks().forEach((t) => t.stop())).catch(() => {});
       const s = await Promise.race([
-        navigator.mediaDevices.getUserMedia(i < 3 ? hd : plain),
-        sleep(8000).then(() => Promise.reject(new Error("timeout"))),
+        asking,
+        sleep(8000).then(() => {
+          timedOut = true;
+          return Promise.reject(new Error("timeout"));
+        }),
       ]);
       stream = s;
       // 작은 스티커 QR을 가까이 대도 초점이 맞도록 연속 초점을 켭니다(지원하는 폰만).
