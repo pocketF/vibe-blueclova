@@ -3,16 +3,17 @@
  * 송장에도 QR이 있을 수 있어서(예: 컬리 넥스트마일 송장 QR = "250-CA-0142603260002-0001"),
  * 로젠택배는 1차원 바코드(953-0295-3793 형식, 숫자 11자리)입니다.
  * 형식이 아니라 내용으로 구분합니다:
- * - 카드 QR: 우리 주소 …/c/<22자 토큰>
+ * - 카드 QR: 우리 주소 HTTPS://도메인/<12자 대문자 토큰>, 또는 예전 …/c/<22자 토큰>
  * - 직접 입력한 스티커 코드: 8자리(가운데 - 선택), 영문자를 하나 이상 포함
  * 그 밖의 값은 모두 송장으로 봅니다.
  */
-const CARD_URL = /\/c\/[A-Za-z0-9_-]{22}(?:[?#].*)?$/;
+const CARD_URL = /\/c\/(?:[A-Za-z0-9_-]{22}|[0-9A-Z]{12})(?:[?#].*)?$/;
+const CARD_URL_SHORT = /^https?:\/\/[^/\s]+\/[0-9A-Za-z]{12}(?:[?#].*)?$/i;
 const SHORT_CODE = /^[2-9A-HJKMNP-Z]{4}-?[2-9A-HJKMNP-Z]{4}$/;
 
 export function looksLikeCard(raw: string): boolean {
   const v = raw.trim();
-  if (CARD_URL.test(v)) return true;
+  if (CARD_URL.test(v) || CARD_URL_SHORT.test(v)) return true;
   const up = v.toUpperCase();
   return SHORT_CODE.test(up) && /[A-Z]/.test(up);
 }

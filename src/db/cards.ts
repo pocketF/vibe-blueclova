@@ -1,5 +1,5 @@
 import { eventStatement } from "./events";
-import { normalizeShortCode, randomShortCode, randomToken } from "../lib/random";
+import { CARD_TOKEN_PATTERN, normalizeShortCode, randomCardToken, randomShortCode } from "../lib/random";
 
 export const MAX_BATCH = 2000;
 
@@ -39,7 +39,7 @@ export async function createBatch(
   for (let attempt = 0; remaining > 0 && attempt < 5; attempt++) {
     const stmts: D1PreparedStatement[] = [];
     for (let i = 0; i < remaining; i++) {
-      stmts.push(insert.bind(crypto.randomUUID(), batchId, randomToken(), randomShortCode(), now));
+      stmts.push(insert.bind(crypto.randomUUID(), batchId, randomCardToken(), randomShortCode(), now));
     }
     // D1 batch는 한 번에 너무 많으면 무거우므로 나눠 보냅니다.
     for (let i = 0; i < stmts.length; i += 200) await db.batch(stmts.slice(i, i + 200));
@@ -63,8 +63,15 @@ export async function listBatches(db: D1Database): Promise<BatchRow[]> {
   return results;
 }
 
+/**
+ * 카드 QR에 담는 주소. 새 12자 토큰은 "HTTPS://도메인/토큰"처럼 모두 대문자로 만들어
+ * QR 대문자 영숫자 모드로 짧게 담습니다(주소의 scheme·도메인은 대소문자를 가리지 않음).
+ * 예전 22자 토큰은 …/c/토큰 그대로입니다.
+ */
 export function cardUrl(baseUrl: string, qrToken: string): string {
-  return `${baseUrl.replace(/\/+$/, "")}/c/${qrToken}`;
+  const base = baseUrl.replace(/\/+$/, "");
+  if (CARD_TOKEN_PATTERN.test(qrToken)) return `${base.toUpperCase()}/${qrToken}`;
+  return `${base}/c/${qrToken}`;
 }
 
 /**

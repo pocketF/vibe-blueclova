@@ -300,9 +300,15 @@ async function openStream(): Promise<boolean> {
   try {
     stream?.getTracks().forEach((t) => t.stop());
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
       audio: false,
     });
+    // 작은 스티커 QR을 가까이 대도 초점이 맞도록 연속 초점을 켭니다(지원하는 폰만).
+    const track = stream.getVideoTracks()[0];
+    const caps = (track?.getCapabilities?.() ?? {}) as { focusMode?: string[] };
+    if (track && caps.focusMode?.includes("continuous")) {
+      track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => {});
+    }
     video.srcObject = stream;
     await video.play();
     lastTime = -1;

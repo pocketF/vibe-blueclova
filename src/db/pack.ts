@@ -4,7 +4,7 @@
  */
 import type { ServiceConfig } from "../config";
 import { computeDeleteAt } from "../lib/retention";
-import { normalizeShortCode, TOKEN_PATTERN } from "../lib/random";
+import { CARD_TOKEN_PATTERN, normalizeShortCode, TOKEN_PATTERN } from "../lib/random";
 import { eventStatement } from "./events";
 import { normalizeTracking } from "./orders";
 
@@ -58,9 +58,12 @@ export async function lookupTracking(db: D1Database, raw: string, opts: { create
 /** QR 주소(…/c/토큰), 토큰, 스티커 8자리 코드 중 무엇이든 받아 카드를 찾습니다. */
 export function parseCardInput(raw: string): { qrToken?: string; shortCode?: string } | null {
   const s = raw.trim();
-  const m = s.match(/\/c\/([A-Za-z0-9_-]{22})(?:[?#].*)?$/);
+  const m = s.match(/\/c\/([A-Za-z0-9_-]{22}|[0-9A-Z]{12})(?:[?#].*)?$/);
   if (m) return { qrToken: m[1] };
+  const short = s.match(/^https?:\/\/[^/\s]+\/([0-9A-Za-z]{12})(?:[?#].*)?$/i);
+  if (short) return { qrToken: short[1]!.toUpperCase() };
   if (TOKEN_PATTERN.test(s)) return { qrToken: s };
+  if (CARD_TOKEN_PATTERN.test(s.toUpperCase()) && /[A-Za-z]/.test(s)) return { qrToken: s.toUpperCase() };
   const code = normalizeShortCode(s);
   return code ? { shortCode: code } : null;
 }

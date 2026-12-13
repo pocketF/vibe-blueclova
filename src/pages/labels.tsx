@@ -1,5 +1,5 @@
 import { raw } from "hono/html";
-import { qrSvg } from "../lib/qr";
+import { qrDraw } from "../lib/qr";
 
 export interface LabelSize {
   /** mm */
@@ -37,6 +37,19 @@ export interface LabelItem {
   lines?: string[];
 }
 
+/**
+ * 라벨용 QR. 감열 라벨 프린터(203dpi = 1mm에 8점)에서 칸 하나가 정수 개의 점이 되도록
+ * 칸 크기를 0.125mm 단위로 내려 맞춥니다(칸마다 굵기가 달라져 뭉개지는 것을 막음).
+ * 여백(quiet zone)은 QR 안에 1칸 + 라벨 안쪽 여백으로 둡니다.
+ */
+function qrBox(url: string, maxMm: number) {
+  const { svg, modules } = qrDraw(url, { border: 1 });
+  const dot = 0.125;
+  const cell = Math.max(dot * 2, Math.floor(maxMm / modules / dot) * dot);
+  const mm = +(cell * modules).toFixed(3);
+  return <div class="qr" style={`width:${mm}mm;height:${mm}mm`}>{raw(svg)}</div>;
+}
+
 export function LabelsPrintPage(props: {
   cards: LabelItem[];
   size: LabelSize;
@@ -57,7 +70,7 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
 .label{position:relative;width:${pw}mm;height:${ph}mm;page-break-after:always;break-after:page;overflow:hidden}
 .label:last-child{page-break-after:auto;break-after:auto}
 .inner{position:absolute;left:0;top:0;width:${w}mm;height:${h}mm;display:flex;align-items:center;gap:1.5mm;padding:${pad}mm;overflow:hidden${rotate ? `;transform:translateX(${h}mm) rotate(90deg);transform-origin:0 0` : ""}}
-.qr{width:${qr}mm;height:${qr}mm;flex:none}.qr svg{width:100%;height:100%;display:block}
+.qr{flex:none}.qr svg{width:100%;height:100%;display:block}
 .txt{display:flex;flex-direction:column;justify-content:center;min-width:0;flex:1;overflow:hidden}
 .brand{font-size:${small ? 2.1 : 2.4}mm;line-height:1.2;word-break:keep-all;overflow-wrap:normal}
 .code{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;font-size:${small ? 3 : 3.4}mm;line-height:1.2;letter-spacing:.2mm;margin-top:.6mm;white-space:nowrap}
@@ -128,7 +141,7 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
         {props.cards.map((c) => (
           <div class="label">
             <div class="inner">
-              <div class="qr">{raw(qrSvg(c.url))}</div>
+              {qrBox(c.url, qr)}
               {c.lines ? (
                 <div class="txt">
                   <div class="brand">{c.lines[0]}</div>

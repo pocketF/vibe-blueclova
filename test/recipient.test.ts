@@ -59,6 +59,14 @@ describe("recipient page states", () => {
     expect(await res.text()).toContain("카드를 확인해 주세요");
   });
 
+  it("new cards open at the short QR address /<12자 토큰> too", async () => {
+    const { qr } = await setup();
+    expect(qr).toMatch(/^[0-9A-Z]{12}$/);
+    const html = await (await req(`/${qr}`)).text();
+    expect(html).toContain("아직 메시지가 연결되지 않은 카드예요");
+    expect((await req(`/${qr.toLowerCase()}`)).status).toBe(404);
+  });
+
   it("card not yet linked shows nothing personal", async () => {
     const { qr } = await setup();
     const html = await (await req(`/c/${qr}`)).text();

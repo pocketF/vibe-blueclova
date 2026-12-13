@@ -83,7 +83,7 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect(html).toContain(`${BASE}/start?order=${orderNo}`);
     const key = html.match(/id="packLink" href="[^"]*\/demo\/pack\/([A-Za-z0-9_-]{22})"/)![1]!;
     const qrUrl = html.match(/id="qrLink" href="([^"]+)"/)![1]!;
-    expect(qrUrl).toMatch(new RegExp(`^${BASE}/c/[A-Za-z0-9_-]{22}$`));
+    expect(qrUrl).toMatch(new RegExp(`^${BASE.toUpperCase()}/[0-9A-Z]{12}$`));
     const tracking = html.match(/송장번호 (\d{3}-\d{4}-\d{4})/)![1]!;
 
     const row = await env.DB.prepare(`SELECT o.id, o.tracking_no, o.ship_date, o.shipped_at FROM orders o WHERE o.order_no = ?`)
@@ -319,8 +319,8 @@ describe("QR 스티커 여러 장 출력 시험 /demo/batch", () => {
     expect(stickers).toContain("주문별 QR 스티커 인쇄 (3장)");
     for (const n of ["1번", "2번", "3번"]) expect(stickers).toContain(n);
     // 연결된 카드라 받는 분 주소가 그 주문으로 열립니다(아직 영상 전이라 준비 중).
-    const card = page.match(/<a class="view" href="(https:\/\/msg\.test\/c\/[^"]+)"/)![1]!;
-    expect((await req(card.replace(BASE, ""))).status).toBe(200);
+    const card = page.match(/<a class="view" href="(HTTPS:\/\/MSG\.TEST\/[^"]+)"/)![1]!;
+    expect((await req(card.replace(BASE.toUpperCase(), ""))).status).toBe(200);
   });
 
   it("장수가 범위를 벗어나거나 꺼져 있으면 만들지 않습니다", async () => {

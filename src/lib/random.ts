@@ -17,6 +17,27 @@ export function base64url(bytes: Uint8Array): string {
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 /**
+ * 카드 QR 토큰(2026-12-13부터 새로 만드는 카드): 대문자·숫자 12자(Crockford base32, 60비트).
+ * QR을 "대문자 영숫자 모드"로 담을 수 있어 칸 수가 적은 단순한 QR(버전 2, 25×25)이 됩니다.
+ * 작은 라벨(40×20)에 인쇄해도 칸 하나가 커서 잘 읽힙니다.
+ * 60비트 = 약 1.15×10^18 경우라 무작위로 맞힐 수 없습니다. 예전 22자 토큰도 계속 받습니다.
+ */
+export const CARD_TOKEN_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const CARD_TOKEN_PATTERN = /^[0-9A-Z]{12}$/;
+
+export function randomCardToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  let out = "";
+  for (const b of bytes) out += CARD_TOKEN_ALPHABET[b & 31]; // 256은 32의 배수라 편향 없음
+  return out;
+}
+
+/** 카드 토큰(새 12자 또는 예전 22자)인지. */
+export function isCardToken(t: string): boolean {
+  return CARD_TOKEN_PATTERN.test(t) || TOKEN_PATTERN.test(t);
+}
+
+/**
  * 스티커에 찍는 짧은 코드 알파벳: 헷갈리는 0/O, 1/I/L 제외 (31자).
  * 8자리 = 약 8.5×10^11 경우. 직원 화면에서만 입력받고, 받는 분 재생에는 쓰지 않습니다.
  */

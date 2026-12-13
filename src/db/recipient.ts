@@ -1,7 +1,7 @@
 /** 받는 분: QR 카드 → 주문 → 메시지 */
 import type { ServiceConfig } from "../config";
 import { computeDeleteAt } from "../lib/retention";
-import { TOKEN_PATTERN } from "../lib/random";
+import { isCardToken } from "../lib/random";
 import { verifyPin } from "../lib/hash";
 import { eventStatement } from "./events";
 
@@ -28,7 +28,7 @@ export interface CardView {
 }
 
 export async function findCard(db: D1Database, qrToken: string): Promise<CardView | null> {
-  if (!TOKEN_PATTERN.test(qrToken)) return null;
+  if (!isCardToken(qrToken)) return null;
   return db
     .prepare(
       `SELECT c.id AS card_id, c.status AS card_status, c.order_id, o.shipped_at,
