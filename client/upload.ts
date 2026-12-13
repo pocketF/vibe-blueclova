@@ -532,7 +532,11 @@ function openPicker(input: HTMLInputElement) {
 function wireUpload() {
   const videoFile = $("videoFile") as HTMLInputElement;
   const audioFile = $("audioFile") as HTMLInputElement;
-  $("pickVideo").addEventListener("click", () => openPicker(videoFile));
+  // 안드로이드 크롬은 accept="video/*"이면 자체 사진 선택 창을 여는데, 거기서 고른 앨범 영상은
+  // 읽기가 막힐 때가 있습니다(12-13, 안드로이드 10). 종류 제한 없는 선택 창(내 파일 등)에서는 잘 읽혀서,
+  // 안드로이드에서는 "앨범 영상"이 처음부터 그 창을 엽니다. 아이폰은 그대로(사진 보관함).
+  const isAndroid = /Android/i.test(navigator.userAgent);
+  $("pickVideo").addEventListener("click", () => openPicker(isAndroid ? (document.getElementById("videoAnyFile") as HTMLInputElement) : videoFile));
   const videoCapture = $("videoCapture") as HTMLInputElement;
   $("captureVideo").addEventListener("click", () => openPicker(videoCapture));
   videoCapture.addEventListener("change", () => {
