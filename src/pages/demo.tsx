@@ -189,7 +189,7 @@ export function DemoResultPage(props: {
         <a class="btn" id="labelLink" href={props.labelUrl} target="_blank" rel="noopener" style="background:#f2f4f6;color:#4e5968">
           스티커 시험 인쇄 (40×30mm)
         </a>
-        <p class="muted" style="text-align:center">QR 스티커 프린터(Xprinter)가 연결된 컴퓨터에서 열고, 화면 안내대로 인쇄하세요.</p>
+        <p class="muted" style="text-align:center">QR 스티커 프린터(Argox)가 연결된 컴퓨터에서 열고, 화면 안내대로 인쇄하세요.</p>
       </div>
 
       <div class="card">

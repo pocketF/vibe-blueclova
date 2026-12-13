@@ -13,7 +13,7 @@ export function CardsPage(props: { staff: string; batches: BatchRow[]; message?:
         <h2>새 스티커 묶음 만들기</h2>
         <p class="muted">
           장마다 추측할 수 없는 QR 주소와 8자리 코드가 만들어집니다. 만든 뒤 "인쇄하기"를 누르면 라벨 1장이 1페이지인 인쇄 화면이
-          열리고, 브라우저 인쇄로 Xprinter에 바로 뽑습니다. 라벨 프로그램(BarTender 등)을 쓰시면 CSV를 받아 "QR주소" 열을 QR로 지정하세요. 이 스티커는 포장할 때 주문에 연결되기 전까지 아무 내용도 열리지
+          열리고, 브라우저 인쇄로 Argox 라벨 프린터에 바로 뽑습니다. 라벨 프로그램(BarTender 등)을 쓰시면 CSV를 받아 "QR주소" 열을 QR로 지정하세요. 이 스티커는 포장할 때 주문에 연결되기 전까지 아무 내용도 열리지
           않습니다.
         </p>
         <form method="post" action="/admin/cards/batches" class="row">
