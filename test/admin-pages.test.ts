@@ -66,6 +66,7 @@ describe("label print page", () => {
 
   it("ignores silly label sizes", async () => {
     const { parseLabelSize } = await import("../src/pages/labels");
-    expect(parseLabelSize("5", "abc")).toEqual({ w: 40, h: 30 });
+    expect(parseLabelSize("5", "abc")).toEqual({ w: 40, h: 30, rotate: false });
+    expect(parseLabelSize("40", "20", "1")).toEqual({ w: 40, h: 20, rotate: true });
   });
 });

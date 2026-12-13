@@ -129,7 +129,7 @@ adminPages.get("/cards/batches/:id/labels.csv", async (c) => {
 adminPages.get("/cards/batches/:id/print", async (c) => {
   const cards = await unusedCards(c.env.DB, c.req.param("id"));
   if (cards === null) return c.text("없는 묶음입니다.", 404);
-  const size = parseLabelSize(c.req.query("w"), c.req.query("h"));
+  const size = parseLabelSize(c.req.query("w"), c.req.query("h"), c.req.query("r"));
   c.header("Cache-Control", "no-store");
   return c.html(
     <LabelsPrintPage cards={cards.map((x) => ({ url: cardUrl(c.env.PUBLIC_BASE_URL, x.qr_token), code: x.short_code }))} size={size} brand={loadConfig(c.env).brandName} />,
