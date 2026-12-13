@@ -3,6 +3,7 @@
  * 영상: tus(이어 올리기) → Cloudflare Stream으로 직접. 음성: Worker → R2.
  */
 import * as tus from "tus-js-client";
+import { videoPlayer } from "./player";
 
 interface State {
   recipientName: string;
@@ -137,7 +138,7 @@ function uploading(on: boolean) {
   show("progress", on);
   show("finish-box", !on);
   show("choices", !on);
-  show("pickAudio", !on);
+  show("extraPicks", !on);
   if (on) {
     show("stalled-note", false);
     setBar(0, "올리는 중…");
@@ -477,6 +478,16 @@ function wireUpload() {
   const videoFile = $("videoFile") as HTMLInputElement;
   const audioFile = $("audioFile") as HTMLInputElement;
   $("pickVideo").addEventListener("click", () => videoFile.click());
+  const videoCapture = $("videoCapture") as HTMLInputElement;
+  $("captureVideo").addEventListener("click", (e) => {
+    e.preventDefault();
+    videoCapture.click();
+  });
+  videoCapture.addEventListener("change", () => {
+    const f = videoCapture.files?.[0];
+    videoCapture.value = "";
+    if (f) uploadVideo(f);
+  });
   $("pickAudio").addEventListener("click", (e) => {
     e.preventDefault();
     audioFile.click();
@@ -510,16 +521,9 @@ async function loadPreview() {
   try {
     const res = await fetch(`${api}/preview`);
     if (!res.ok) return;
-    const p = (await res.json()) as { kind: "video"; iframe: string } | { kind: "audio"; src: string };
+    const p = (await res.json()) as { kind: "video"; iframe: string; width?: number | null; height?: number | null } | { kind: "audio"; src: string };
     if (p.kind === "video") {
-      const wrap = document.createElement("div");
-      wrap.className = "player";
-      const f = document.createElement("iframe");
-      f.src = p.iframe;
-      f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
-      f.setAttribute("allowfullscreen", "");
-      wrap.append(f);
-      box.append(wrap);
+      box.append(videoPlayer(p.iframe, p.width, p.height, "미리보기"));
     } else {
       const a = document.createElement("audio");
       a.controls = true;

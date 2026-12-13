@@ -6,7 +6,9 @@ const unlockKey = `bc-unlock:${qr}`;
 const $ = (id: string) => document.getElementById(id)!;
 const show = (id: string, on = true) => $(id).classList.toggle("hidden", !on);
 
-type Playback = { kind: "video"; iframe: string } | { kind: "audio"; src: string };
+import { videoPlayer } from "./player";
+
+type Playback = { kind: "video"; iframe: string; width?: number | null; height?: number | null } | { kind: "audio"; src: string };
 interface Opened {
   senderName: string | null;
   recipientLabel: string | null;
@@ -36,15 +38,7 @@ function render(o: Opened) {
   const box = $("media");
   box.textContent = "";
   if (o.playback.kind === "video") {
-    const wrap = document.createElement("div");
-    wrap.className = "player";
-    const f = document.createElement("iframe");
-    f.src = o.playback.iframe;
-    f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
-    f.setAttribute("allowfullscreen", "");
-    f.title = "영상 메시지";
-    wrap.append(f);
-    box.append(wrap);
+    box.append(videoPlayer(o.playback.iframe, o.playback.width, o.playback.height));
   } else {
     const wrap = document.createElement("div");
     wrap.className = "audio";

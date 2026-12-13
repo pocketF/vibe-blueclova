@@ -9,8 +9,9 @@ main{max-width:560px;margin:0 auto;padding:28px 18px 40px}
 .to{text-align:center;font-size:15px;color:#4e5968;margin:22px 0 2px}
 h1{text-align:center;font-size:23px;line-height:1.4;margin:0 0 8px;font-weight:700}
 .text{text-align:center;font-size:17px;color:#333d4b;margin:0 0 20px;white-space:pre-wrap;word-break:keep-all}
-.player{position:relative;padding-top:56.25%;border-radius:16px;overflow:hidden;background:#1d1d1d;box-shadow:0 2px 16px rgba(0,0,0,.08)}
+.player{position:relative;aspect-ratio:9/16;width:min(100%,calc(72vh * .5625));margin:0 auto;border-radius:16px;overflow:hidden;background:#1d1d1d;box-shadow:0 2px 16px rgba(0,0,0,.08)}
 .player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.player-toggle{display:block;width:auto;max-width:none;font-weight:400;border-radius:0;margin:8px auto 0;background:none;border:0;color:#8b95a1;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:4px 8px}
 .audio{background:#fff;border-radius:16px;padding:22px 16px;box-shadow:0 2px 16px rgba(0,0,0,.06);border:1px solid #f2f4f6;text-align:center}
 .audio .icon{font-size:40px}.audio audio{width:100%;margin-top:10px}
 .box{background:#fff;border-radius:16px;padding:22px;box-shadow:0 2px 16px rgba(0,0,0,.06);border:1px solid #f2f4f6;text-align:center}

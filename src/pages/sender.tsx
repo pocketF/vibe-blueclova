@@ -28,7 +28,8 @@ button{font:inherit;border:0;border-radius:12px;padding:14px;width:100%;font-wei
 .err{background:#fff0f1;color:#e42939;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:14px}
 .ok{background:#e8f9f1;color:#028a54;border-radius:10px;padding:12px;font-size:15px}
 .muted{color:#8b95a1;font-size:13px}.hidden{display:none!important}
-.player{position:relative;padding-top:56.25%;border-radius:12px;overflow:hidden;background:#000;margin-top:10px}.player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.player{position:relative;aspect-ratio:9/16;width:min(100%,calc(60vh * .5625));margin:10px auto 0;border-radius:12px;overflow:hidden;background:#000}.player iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.player-toggle{display:block;width:auto;max-width:none;font-weight:400;border-radius:0;margin:6px auto 0;background:none;border:0;color:#8b95a1;font:inherit;font-size:13px;text-decoration:underline;cursor:pointer;padding:4px 8px}
 audio{width:100%;margin-top:10px}
 .rec{font-size:28px;font-weight:700;text-align:center;margin:10px 0;font-variant-numeric:tabular-nums}.dot{display:inline-block;width:12px;height:12px;border-radius:50%;background:#d33;margin-right:8px;animation:b 1s infinite}@keyframes b{50%{opacity:.2}}
 `;
@@ -128,10 +129,14 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                     🎙️ 음성 녹음<small>지금 바로 녹음</small>
                   </button>
                 </div>
-                <div style="margin-top:10px;text-align:center">
+                <div style="margin-top:10px;text-align:center" id="extraPicks">
+                  <a href="#" id="captureVideo" class="muted">카메라로 바로 찍기</a>
+                  <span class="muted"> · </span>
                   <a href="#" id="pickAudio" class="muted">음성 파일 올리기</a>
                 </div>
                 <input type="file" id="videoFile" accept="video/*" class="hidden" />
+                {/* 안드로이드 크롬은 위 선택 창이 보관함부터 열리므로, 카메라를 바로 여는 입력을 따로 둡니다. */}
+                <input type="file" id="videoCapture" accept="video/*" capture="environment" class="hidden" />
                 <input type="file" id="audioFile" accept="audio/*" class="hidden" />
 
                 <div id="recorder" class="hidden">
