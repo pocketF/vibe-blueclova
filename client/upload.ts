@@ -138,7 +138,10 @@ function uploading(on: boolean) {
   show("finish-box", !on);
   show("choices", !on);
   show("pickAudio", !on);
-  if (on) setBar(0, "올리는 중…");
+  if (on) {
+    show("stalled-note", false);
+    setBar(0, "올리는 중…");
+  }
 }
 
 function setBar(ratio: number, text: string) {
@@ -203,6 +206,7 @@ async function uploadVideo(file: File) {
         resolve();
       },
       onSuccess: () => {
+        uploadedAt = Date.now();
         clearInterval(watch);
         lock?.release().catch(() => {});
         if (stallLogged) clientLog("done", file, { sent: file.size, seconds: (Date.now() - started) / 1000 });
@@ -384,8 +388,30 @@ $("backToEdit").addEventListener("click", (e) => {
   render();
 });
 
+/** 이 브라우저에서 마지막으로 영상 전송을 끝낸 시각(직후 잠깐은 서버가 아직 '올리는 중'으로 볼 수 있음) */
+let uploadedAt = 0;
+
+/**
+ * 서버에 '올리는 중'으로 남은 영상이 있는데 이 브라우저는 올리고 있지 않으면, 앞서 올리다 멈춘 것입니다
+ * (창을 닫음, 전송 실패 등). 이때 "처리 중"·"완료"를 보여 주면 올린 것처럼 보이므로, 다시 올릴 수 있게 합니다.
+ * 새 업로드를 시작하면 서버가 멈춘 것을 실패로 정리합니다.
+ */
+function stalledUpload(s: State): boolean {
+  return !!s.pending && s.pending.status === "uploading" && !localBusy() && Date.now() - uploadedAt > 120_000;
+}
+
 function render() {
-  const s = state;
+  // 이 브라우저에서 올리거나 녹음하는 중에는 화면을 바꾸지 않습니다(멈춘 업로드를 다시 올리는 중에 5초 갱신이
+  // '처리 중' 화면으로 덮어 진행률·"녹음 끝내기"를 가리지 않도록). 끝나면 다시 그립니다.
+  if (localBusy()) {
+    clearTimeout(pollTimer);
+    pollTimer = window.setTimeout(refresh, 5000);
+    return;
+  }
+  const s0 = state;
+  const stalled = stalledUpload(s0);
+  const s = stalled ? { ...s0, pending: null } : s0;
+  show("stalled-note", stalled && !s.current);
   if (s.locked) {
     $("locked-text").textContent = s.locked;
     show("locked", true);
@@ -410,7 +436,7 @@ function render() {
     show("step-finished", false);
   } else if (finished) FLOW.forEach((id) => show(id, false)); // 마무리 화면에서는 새로고침 결과가 화면을 덮지 않게
   clearTimeout(pollTimer);
-  if (s.pending) pollTimer = window.setTimeout(refresh, 5000);
+  if (s0.pending) pollTimer = window.setTimeout(refresh, 5000);
 }
 
 // 보낸 분도 보관 기간이 끝나기 전에 직접 저장할 수 있습니다(삭제 안내 문자의 링크가 이 화면으로 옵니다).
