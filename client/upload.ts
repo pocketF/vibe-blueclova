@@ -139,6 +139,7 @@ function uploading(on: boolean) {
   show("finish-box", !on);
   show("choices", !on);
   show("extraPicks", !on);
+  if (on) show("pickVideoFiles", false); // 올리는 동안에는 다른 영상을 못 고르게
   if (on) {
     show("stalled-note", false);
     setBar(0, "올리는 중…");
@@ -473,6 +474,7 @@ async function startRecording() {
     uploadAudio(new Blob(chunks, { type: recorder?.mimeType || mime || "audio/mp4" }), seconds);
   };
   show("choices", false);
+  show("pickVideoFiles", false); // 녹음 중에는 영상 선택 버튼도 숨김
   show("recorder", true);
   show("finish-box", false);
   recorder.start(1000);
