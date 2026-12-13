@@ -187,7 +187,7 @@ async function uploadVideo(file: File) {
   const resumeKey = `vu:${token.slice(-16)}:${file.name}:${file.size}:${file.lastModified}`;
   let slot: Slot | null = null;
   try {
-    const saved = JSON.parse(localStorage.getItem(resumeKey) ?? "null") as Slot | null;
+    const saved = JSON.parse(store.get(resumeKey) ?? "null") as Slot | null;
     if (saved && Date.now() - saved.at < 5 * 3600_000) slot = saved;
   } catch {}
 
@@ -201,25 +201,21 @@ async function uploadVideo(file: File) {
         break;
       }
       slot = made;
-      try {
-        localStorage.setItem(resumeKey, JSON.stringify(slot));
-      } catch {}
+      store.set(resumeKey, JSON.stringify(slot));
     }
     // 앞서 직접 연결이 안 됐던 휴대폰은 처음부터 예비 경로로 보냅니다.
-    const preferProxy = !!slot.proxy && localStorage.getItem(VIA_KEY) === "proxy";
+    const preferProxy = !!slot.proxy && store.get(VIA_KEY) === "proxy";
     result = await runTus(file, preferProxy ? slot.proxy! : slot.direct, onProgress, preferProxy || !slot.proxy ? 0 : DIRECT_STALL_MS);
     if (!result.ok && !preferProxy && slot.proxy && result.sent === 0 && sentBytes === 0) {
       // 휴대폰 → Stream 직접 연결이 안 됨(일부 와이파이 등): 우리 서버를 거쳐 같은 업로드 자리로 다시 보냅니다.
       clientLog("retry", file, { sent: 0, seconds: (Date.now() - started) / 1000, message: `direct ${result.status} ${result.message}` });
-      try {
-        localStorage.setItem(VIA_KEY, "proxy");
-      } catch {}
+      store.set(VIA_KEY, "proxy");
       setBar(0, "올리는 중… 0% · 다른 길로 다시 보내고 있어요.");
       result = await runTus(file, slot.proxy, onProgress, 0);
     }
     // 기억해 둔 업로드 자리가 이미 끝났거나 바뀌었으면 새로 만들어 한 번 더 합니다.
     if (!result.ok && resumed && (result.status === 404 || result.status === 410 || result.status === 403)) {
-      localStorage.removeItem(resumeKey);
+      store.remove(resumeKey);
       slot = null;
       continue;
     }
@@ -229,7 +225,7 @@ async function uploadVideo(file: File) {
   finish();
   if (result.ok) {
     uploadedAt = Date.now();
-    localStorage.removeItem(resumeKey);
+    store.remove(resumeKey);
     if (stallLogged) clientLog("done", file, { sent: file.size, seconds: (Date.now() - started) / 1000 });
     uploading(false);
     refresh();
@@ -246,6 +242,27 @@ async function uploadVideo(file: File) {
 }
 
 const VIA_KEY = "vu:via";
+
+/** localStorage를 쓸 수 없는 브라우저(개인정보 보호 설정 등)에서도 업로드가 멈추지 않게 감쌉니다. */
+const store = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {}
+  },
+  remove(key: string) {
+    try {
+      localStorage.removeItem(key);
+    } catch {}
+  },
+};
 /** 직접 보내기에서 이 시간 동안 한 바이트도 못 보내면 예비 경로로 바꿉니다. */
 const DIRECT_STALL_MS = 20_000;
 
