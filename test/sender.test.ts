@@ -195,6 +195,23 @@ describe("video upload via Stream", () => {
     expect(forwarded).toHaveLength(2);
   });
 
+  it("끝까지 못 올라간 시도는 다시 올리기 횟수에 세지 않습니다(전체 30번까지)", async () => {
+    mockStream({});
+    const o = await newOrder("S-LIM");
+    await consent(o.uploadToken);
+    const msgId = (await env.DB.prepare(`SELECT m.id FROM messages m WHERE m.order_id = ?`).bind(o.orderId).first<{ id: string }>())!.id;
+    const insert = (i: number, status: string) =>
+      env.DB.prepare(`INSERT INTO media (id, message_id, kind, stream_uid, status, created_at) VALUES (?, ?, 'video', ?, ?, ?)`)
+        .bind(`lim-${i}`, msgId, i.toString(16).padStart(32, "0"), status, i)
+        .run();
+    for (let i = 1; i <= 12; i++) await insert(i, "failed");
+    const ok = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "1000" } });
+    expect(ok.status).toBe(201);
+    for (let i = 13; i <= 40; i++) await insert(i, "failed");
+    const capped = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "1000" } });
+    expect(capped.status).toBe(409);
+  });
+
   it("re-upload replaces the old video and deletes it from Stream", async () => {
     const videos: Record<string, { state: string; ready: boolean }> = {};
     const calls = mockStream(videos);

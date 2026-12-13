@@ -3,6 +3,8 @@ import { hashPin, PIN_PATTERN, sha256Hex } from "../lib/hash";
 import { TOKEN_PATTERN } from "../lib/random";
 
 export const MAX_UPLOADS_PER_MESSAGE = 10;
+/** 실패한 시도까지 포함한 전체 상한(끝까지 못 올라간 시도는 위 횟수에 세지 않음, 무한 생성만 막음). */
+export const MAX_UPLOAD_ATTEMPTS_PER_MESSAGE = 30;
 /** tus 업로드 주소 수명(6시간)이 지나도록 끝나지 않은 업로드는 실패로 봅니다. */
 export const STALE_UPLOAD_MS = 6 * 3600_000;
 
@@ -130,8 +132,14 @@ export async function uploadAllowed(db: D1Database, msg: MessageRow): Promise<st
   const locked = lockReason(msg);
   if (locked) return locked;
   if (!msg.consented_at) return "먼저 이름을 적고 동의해 주세요.";
-  const row = await db.prepare(`SELECT COUNT(*) AS n FROM media WHERE message_id = ?`).bind(msg.id).first<{ n: number }>();
-  if ((row?.n ?? 0) >= MAX_UPLOADS_PER_MESSAGE) return "다시 올리기 횟수를 모두 쓰셨습니다. 매장으로 문의해 주세요.";
+  // 휴대폰 망 문제 등으로 끝까지 못 올라간 시도(failed)는 다시 올리기 횟수에 세지 않습니다.
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN status != 'failed' THEN 1 ELSE 0 END) AS counted FROM media WHERE message_id = ?`)
+    .bind(msg.id)
+    .first<{ n: number; counted: number | null }>();
+  if ((row?.counted ?? 0) >= MAX_UPLOADS_PER_MESSAGE || (row?.n ?? 0) >= MAX_UPLOAD_ATTEMPTS_PER_MESSAGE) {
+    return "다시 올리기 횟수를 모두 쓰셨습니다. 매장으로 문의해 주세요.";
+  }
   return null;
 }
 
