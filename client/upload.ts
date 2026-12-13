@@ -160,6 +160,14 @@ async function uploadVideo(file: File) {
   if (file.size > maxVideoBytes) return setError("upload-err", "파일이 너무 커요(최대 2GB). 화질을 낮춰 다시 찍어 주세요.");
   uploading(true);
   const started = Date.now();
+  // 먼저 파일 앞부분을 실제로 읽어 봅니다. 일부 안드로이드는 갤러리에서 고른 파일을 브라우저가 읽지 못해
+  // 전송이 0바이트에서 '연결 실패'처럼 끝나므로, 그 경우를 분명히 알리고 기록합니다.
+  const readCheck = await readBytes(file, 0, Math.min(file.size, 1024 * 1024), 20_000);
+  if (typeof readCheck === "string") {
+    uploading(false);
+    clientLog("error", file, { sent: 0, seconds: (Date.now() - started) / 1000, message: `read ${readCheck}` });
+    return setError("upload-err", "이 영상 파일을 휴대폰에서 읽지 못했어요. 카메라로 바로 찍어 올리거나, 갤러리 대신 '내 파일' 앱에서 다시 골라 주세요.");
+  }
   let sentBytes = 0;
   const lock = await keepScreenOn();
   // 0%에서 오래 멈추면(휴대폰이 파일을 준비하는 중이거나 전송이 막힘) 안내를 바꾸고, 원인을 알 수 있게 기록을 남깁니다.
@@ -167,58 +175,211 @@ async function uploadVideo(file: File) {
   const watch = setInterval(() => {
     const secs = (Date.now() - started) / 1000;
     if (sentBytes === 0 && secs >= 15) {
-      setBar(0, "올리는 중… 0% · 휴대폰이 파일을 준비하고 있어요. 와이파이에서 화면을 켜 둔 채 잠시 기다려 주세요.");
+      setBar(0, "올리는 중… 0% · 연결을 기다리고 있어요. 화면을 켜 둔 채 잠시 기다려 주세요.");
     }
     if (sentBytes === 0 && secs >= 45 && !stallLogged) {
       stallLogged = true;
       clientLog("stall", file, { sent: 0, seconds: secs });
     }
   }, 3000);
-  await new Promise<void>((resolve) => {
+  const finish = () => {
+    clearInterval(watch);
+    lock?.release().catch(() => {});
+  };
+  const onProgress = (sent: number, total: number) => {
+    sentBytes = sent;
+    setBar(sent / total, `올리는 중… ${Math.round((sent / total) * 100)}%`);
+  };
+
+  // 같은 파일을 다시 고르면 이어 올리도록 업로드 자리를 기억합니다(약 5시간; Stream 업로드 자리는 6시간 유효).
+  const resumeKey = `vu:${token.slice(-16)}:${file.name}:${file.size}:${file.lastModified}`;
+  let slot: Slot | null = null;
+  try {
+    const saved = JSON.parse(store.get(resumeKey) ?? "null") as Slot | null;
+    if (saved && Date.now() - saved.at < 5 * 3600_000) slot = saved;
+  } catch {}
+
+  let result: Attempt = { ok: false, sent: 0, status: 0, message: "" };
+  for (let round = 0; round < 2; round++) {
+    const resumed = !!slot;
+    if (!slot) {
+      const made = await createSlot(file);
+      if ("error" in made) {
+        result = { ok: false, sent: 0, status: made.status, message: made.error, userMessage: made.error };
+        break;
+      }
+      slot = made;
+      store.set(resumeKey, JSON.stringify(slot));
+    }
+    // 앞서 직접 연결이 안 됐던 휴대폰은 처음부터 예비 경로로 보냅니다.
+    const preferProxy = !!slot.proxy && store.get(VIA_KEY) === "proxy";
+    result = await runTus(file, preferProxy ? slot.proxy! : slot.direct, onProgress, preferProxy || !slot.proxy ? 0 : DIRECT_STALL_MS);
+    if (!result.ok && !preferProxy && slot.proxy && result.sent === 0 && sentBytes === 0) {
+      // 휴대폰 → Stream 직접 연결이 안 됨(일부 와이파이 등): 우리 서버를 거쳐 같은 업로드 자리로 다시 보냅니다.
+      clientLog("retry", file, { sent: 0, seconds: (Date.now() - started) / 1000, message: `direct ${result.status} ${result.message}` });
+      store.set(VIA_KEY, "proxy");
+      setBar(0, "올리는 중… 0% · 다른 길로 다시 보내고 있어요.");
+      result = await runTus(file, slot.proxy, onProgress, 0);
+    }
+    // 기억해 둔 업로드 자리가 이미 끝났거나 바뀌었으면 새로 만들어 한 번 더 합니다.
+    if (!result.ok && resumed && (result.status === 404 || result.status === 410 || result.status === 403)) {
+      store.remove(resumeKey);
+      slot = null;
+      continue;
+    }
+    break;
+  }
+
+  finish();
+  if (result.ok) {
+    uploadedAt = Date.now();
+    store.remove(resumeKey);
+    if (stallLogged) clientLog("done", file, { sent: file.size, seconds: (Date.now() - started) / 1000 });
+    uploading(false);
+    refresh();
+    return;
+  }
+  uploading(false);
+  // 오류 문구에는 업로드 주소(토큰)가 들어 있을 수 있으므로 주소는 지우고 보냅니다(서버도 한 번 더 지움).
+  clientLog("error", file, {
+    sent: sentBytes,
+    seconds: (Date.now() - started) / 1000,
+    message: `${result.status} ${result.message}`.replace(/https?:\/\/\S+/g, "[주소]").replace(/\/api\/u\/\S+/g, "[주소]"),
+  });
+  setError("upload-err", result.userMessage ?? "업로드가 끊겼어요. 같은 파일을 다시 고르면 이어서 올라가요.");
+}
+
+const VIA_KEY = "vu:via";
+
+/** localStorage를 쓸 수 없는 브라우저(개인정보 보호 설정 등)에서도 업로드가 멈추지 않게 감쌉니다. */
+const store = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {}
+  },
+  remove(key: string) {
+    try {
+      localStorage.removeItem(key);
+    } catch {}
+  },
+};
+/** 직접 보내기에서 이 시간 동안 한 바이트도 못 보내면 예비 경로로 바꿉니다. */
+const DIRECT_STALL_MS = 20_000;
+
+interface Slot {
+  direct: string;
+  proxy: string | null;
+  at: number;
+}
+type Attempt = { ok: true } | { ok: false; sent: number; status: number; message: string; userMessage?: string };
+
+/** 파일의 [start, end) 구간을 읽습니다. 실패하거나 시간이 지나면 이유 문자열을 돌려줍니다. */
+async function readBytes(file: Blob, start: number, end: number, timeoutMs: number): Promise<Uint8Array | string> {
+  let timer: number | undefined;
+  try {
+    const timeout = new Promise<string>((resolve) => {
+      timer = window.setTimeout(() => resolve("timeout"), timeoutMs);
+    });
+    const read = file
+      .slice(start, end)
+      .arrayBuffer()
+      .then((b) => new Uint8Array(b));
+    return await Promise.race([read, timeout]);
+  } catch (err) {
+    return `${(err as Error)?.name ?? "Error"}: ${(err as Error)?.message ?? err}`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** tus용 파일 읽기: 조각마다 실제 바이트를 읽어 넘깁니다. */
+const memoryChunkReader = {
+  async openFile(input: Blob) {
+    return {
+      size: input.size,
+      async slice(start: number, end: number) {
+        const last = Math.min(end, input.size);
+        const bytes = await readBytes(input, start, last, 60_000);
+        if (typeof bytes === "string") throw new Error(`파일 읽기 실패(${bytes})`);
+        // tus는 조각 크기를 value.size로 봅니다. 읽은 바이트로 메모리 Blob을 만들어 넘깁니다(파일 참조가 아님).
+        return { value: new Blob([bytes as BlobPart]), done: last >= input.size };
+      },
+      close() {},
+    };
+  },
+};
+
+/** 업로드 자리 만들기(서버가 Stream에 만들고, 직접 주소와 예비 경로 주소를 돌려줌). */
+async function createSlot(file: File): Promise<Slot | { error: string; status: number }> {
+  let res: Response;
+  try {
+    res = await fetch(`${api}/tus`, {
+      method: "POST",
+      headers: { "Tus-Resumable": "1.0.0", "Upload-Length": String(file.size), "Upload-Metadata": `filetype ${btoa(file.type || "video/mp4")}` },
+    });
+  } catch {
+    return { error: "인터넷 연결을 확인하고 다시 시도해 주세요.", status: 0 };
+  }
+  const direct = res.headers.get("Location");
+  if (!res.ok || !direct) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    return { error: body.error ?? "업로드를 시작하지 못했어요. 다시 시도해 주세요.", status: res.status };
+  }
+  const proxy = res.headers.get("X-Proxy-Location");
+  return { direct, proxy: proxy ? new URL(proxy, location.origin).href : null, at: Date.now() };
+}
+
+/** tus로 한 번 보내기. stallMs가 있으면 그 시간 동안 0바이트일 때 멈추고 실패로 돌려줍니다. */
+function runTus(file: File, uploadUrl: string, onProgress: (sent: number, total: number) => void, stallMs: number): Promise<Attempt> {
+  return new Promise<Attempt>((resolve) => {
+    let sent = 0;
+    let done = false;
+    const end = (a: Attempt) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(a);
+    };
     const upload = new tus.Upload(file, {
-      endpoint: `${api}/tus`,
+      uploadUrl,
       // 휴대폰 망에서 끊겨도 처음부터 다시 보내지 않고 진행률도 자주 오르도록 10MB씩(Stream: 5MB 이상, 256KiB 배수).
       chunkSize: 10 * 1024 * 1024,
       retryDelays: [0, 2000, 5000, 10000, 20000, 30000],
       metadata: { filetype: file.type || "video/mp4" },
-      removeFingerprintOnSuccess: true,
-      onProgress: (sent, total) => {
-        sentBytes = sent;
-        setBar(sent / total, `올리는 중… ${Math.round((sent / total) * 100)}%`);
+      storeFingerprintForResuming: false,
+      // 조각을 먼저 메모리로 읽어서 보냅니다(파일 참조를 그대로 보내면 일부 안드로이드에서 0바이트로 끊김).
+      fileReader: memoryChunkReader,
+      onProgress: (s, total) => {
+        sent = s;
+        onProgress(s, total);
       },
       onError: (err) => {
-        clearInterval(watch);
-        lock?.release().catch(() => {});
-        uploading(false);
-        const body = (err as tus.DetailedError).originalResponse?.getBody?.();
-        let msg = "업로드가 끊겼어요. 같은 파일을 다시 고르면 이어서 올라가요.";
+        const res = (err as tus.DetailedError).originalResponse;
+        let userMessage: string | undefined;
         try {
-          if (body) msg = JSON.parse(body).error ?? msg;
+          const body = res?.getBody?.();
+          if (body) userMessage = JSON.parse(body).error;
         } catch {}
-        // 오류 문구에는 업로드 주소(토큰)가 들어 있으므로 주소는 지우고 보냅니다(서버도 한 번 더 지움).
-        const raw = String((err as Error)?.message ?? err);
-        clientLog("error", file, {
-          sent: sentBytes,
-          seconds: (Date.now() - started) / 1000,
-          message: raw.replace(/https?:\/\/\S+/g, "[주소]").replace(/\/api\/u\/\S+/g, "[주소]"),
-        });
-        setError("upload-err", msg);
-        resolve();
+        end({ ok: false, sent, status: res?.getStatus?.() ?? 0, message: String((err as Error)?.message ?? err), userMessage });
       },
-      onSuccess: () => {
-        uploadedAt = Date.now();
-        clearInterval(watch);
-        lock?.release().catch(() => {});
-        if (stallLogged) clientLog("done", file, { sent: file.size, seconds: (Date.now() - started) / 1000 });
-        uploading(false);
-        resolve();
-        refresh();
-      },
+      onSuccess: () => end({ ok: true }),
     });
-    upload.findPreviousUploads().then((prev) => {
-      if (prev[0]) upload.resumeFromPreviousUpload(prev[0]);
-      upload.start();
-    });
+    const timer = stallMs
+      ? setTimeout(() => {
+          if (sent > 0) return;
+          upload.abort(false).catch(() => {});
+          end({ ok: false, sent: 0, status: 0, message: "direct stall" });
+        }, stallMs)
+      : undefined;
+    upload.start();
   });
 }
 
@@ -233,7 +394,7 @@ async function keepScreenOn(): Promise<{ release(): Promise<void> } | null> {
 }
 
 /** 업로드 문제 기록(서버 events에 남음). 실패해도 화면에는 영향 없음. */
-function clientLog(event: "stall" | "error" | "done", file: File, extra: { sent?: number; seconds?: number; message?: string }) {
+function clientLog(event: "stall" | "error" | "done" | "retry", file: File, extra: { sent?: number; seconds?: number; message?: string }) {
   fetch(`${api}/client-log`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
