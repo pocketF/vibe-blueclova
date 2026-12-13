@@ -19,7 +19,7 @@ export function parseLabelSize(w?: string, h?: string): LabelSize {
 
 /**
  * 라벨 프린터로 바로 인쇄하는 페이지. 라벨 1장 = 인쇄 1페이지.
- * Xprinter 등 감열 라벨 프린터 드라이버에서 용지 크기를 라벨 크기와 같게 두고,
+ * Argox 등 감열 라벨 프린터 드라이버에서 용지 크기를 라벨 크기와 같게 두고,
  * 브라우저 인쇄에서 여백 없음·배율 100%로 인쇄합니다.
  */
 export interface LabelItem {
@@ -68,6 +68,8 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
           <br />
           인쇄 창에서 프린터는 라벨 프린터, 용지 크기는 라벨과 같게, 여백 없음, 배율 100%(실제 크기)로 맞춰 주세요. 처음에는 2~3장만
           시험 인쇄한 뒤 폰 카메라로 QR이 열리는지 확인하세요.
+          <br />
+          라벨이 밀리거나 두 장에 걸쳐 나오면: Windows의 Argox 프린터 "기본 설정"에서 용지 크기를 {w}×{h}mm, 용지 종류를 간격 있는 라벨(Gap)로 맞춘 뒤 다시 인쇄하세요.
         </div>
         {props.cards.map((c) => (
           <div class="label">

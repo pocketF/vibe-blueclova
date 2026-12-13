@@ -200,7 +200,7 @@ demoPages.get("/r/:key", async (c) => {
 });
 
 /**
- * 시범 카드 1장을 라벨 프린터(Xprinter, 40x30mm)로 시험 인쇄하는 화면.
+ * 시범 카드 1장을 라벨 프린터(Argox, 40x30mm)로 시험 인쇄하는 화면.
  * 관리 화면의 "인쇄하기"와 같은 라벨 화면을 씁니다. ?w=&h=(mm)로 크기를 바꿀 수 있어요.
  */
 demoPages.get("/r/:key/label", async (c) => {
