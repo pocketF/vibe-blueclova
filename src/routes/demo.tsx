@@ -111,6 +111,8 @@ demoPages.post("/", async (c) => {
   const phone = typeof form.phone === "string" ? form.phone.slice(0, 30) : "";
   const recipient = typeof form.recipient === "string" && form.recipient.trim() ? form.recipient.slice(0, 40) : "시험 받는 분";
   // 실물 송장(로젠 바코드·컬리 QR)으로 시험하려면 송장번호를 직접 넣습니다. 비우면 시험용 번호를 만듭니다.
+  // 카페24에서 실제로 낸 주문번호로 시험하려면 직접 넣습니다. 비우면 TEST-로 시작하는 번호를 만듭니다.
+  const ownOrderNo = typeof form.orderNo === "string" ? form.orderNo.trim().slice(0, 40) : "";
   const ownTracking = typeof form.tracking === "string" ? normalizeTracking(form.tracking.slice(0, 60)) : null;
   const now = Date.now();
 
@@ -125,7 +127,7 @@ demoPages.post("/", async (c) => {
   let order: Awaited<ReturnType<typeof createOrder>> | null = null;
   let trackingNo = "";
   for (let i = 0; i < 3; i++) {
-    const orderNo = `TEST-${kstDate(now).replace(/-/g, "")}-${randomDigits(6)}`;
+    const orderNo = ownOrderNo || `TEST-${kstDate(now).replace(/-/g, "")}-${randomDigits(6)}`;
     // 직접 넣지 않았으면 로젠택배 송장처럼 숫자 11자리(시험용은 9로 시작)
     trackingNo = ownTracking ?? `9${randomDigits(10)}`;
     order = await createOrder(
@@ -136,6 +138,10 @@ demoPages.post("/", async (c) => {
     if (order.ok) break;
     if (order.error === "다른 주문에 이미 있는 송장번호입니다." && ownTracking) {
       order = { ok: false, orderNo: order.orderNo, error: "이 송장번호는 이미 다른 시범 주문에 썼어요. 다른 송장으로 해 주세요." };
+      break;
+    }
+    if (order.error === "이미 등록된 주문입니다." && ownOrderNo) {
+      order = { ok: false, orderNo: order.orderNo, error: "이 주문번호는 이미 넣었어요. 처음 만든 시범 화면을 이어서 쓰거나 다른 주문번호로 해 주세요." };
       break;
     }
     if (order.error !== "이미 등록된 주문입니다." && order.error !== "다른 주문에 이미 있는 송장번호입니다.") break;
