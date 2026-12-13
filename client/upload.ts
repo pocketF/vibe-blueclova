@@ -401,6 +401,13 @@ function stalledUpload(s: State): boolean {
 }
 
 function render() {
+  // 이 브라우저에서 올리거나 녹음하는 중에는 화면을 바꾸지 않습니다(멈춘 업로드를 다시 올리는 중에 5초 갱신이
+  // '처리 중' 화면으로 덮어 진행률·"녹음 끝내기"를 가리지 않도록). 끝나면 다시 그립니다.
+  if (localBusy()) {
+    clearTimeout(pollTimer);
+    pollTimer = window.setTimeout(refresh, 5000);
+    return;
+  }
   const s0 = state;
   const stalled = stalledUpload(s0);
   const s = stalled ? { ...s0, pending: null } : s0;
