@@ -160,6 +160,14 @@ async function uploadVideo(file: File) {
   if (file.size > maxVideoBytes) return setError("upload-err", "파일이 너무 커요(최대 2GB). 화질을 낮춰 다시 찍어 주세요.");
   uploading(true);
   const started = Date.now();
+  // 먼저 파일 앞부분을 실제로 읽어 봅니다. 일부 안드로이드는 갤러리에서 고른 파일을 브라우저가 읽지 못해
+  // 전송이 0바이트에서 '연결 실패'처럼 끝나므로, 그 경우를 분명히 알리고 기록합니다.
+  const readCheck = await readBytes(file, 0, Math.min(file.size, 1024 * 1024), 20_000);
+  if (typeof readCheck === "string") {
+    uploading(false);
+    clientLog("error", file, { sent: 0, seconds: (Date.now() - started) / 1000, message: `read ${readCheck}` });
+    return setError("upload-err", "이 영상 파일을 휴대폰에서 읽지 못했어요. 카메라로 바로 찍어 올리거나, 갤러리 대신 '내 파일' 앱에서 다시 골라 주세요.");
+  }
   let sentBytes = 0;
   const lock = await keepScreenOn();
   // 0%에서 오래 멈추면(휴대폰이 파일을 준비하는 중이거나 전송이 막힘) 안내를 바꾸고, 원인을 알 수 있게 기록을 남깁니다.
@@ -273,6 +281,42 @@ interface Slot {
 }
 type Attempt = { ok: true } | { ok: false; sent: number; status: number; message: string; userMessage?: string };
 
+/** 파일의 [start, end) 구간을 읽습니다. 실패하거나 시간이 지나면 이유 문자열을 돌려줍니다. */
+async function readBytes(file: Blob, start: number, end: number, timeoutMs: number): Promise<Uint8Array | string> {
+  let timer: number | undefined;
+  try {
+    const timeout = new Promise<string>((resolve) => {
+      timer = window.setTimeout(() => resolve("timeout"), timeoutMs);
+    });
+    const read = file
+      .slice(start, end)
+      .arrayBuffer()
+      .then((b) => new Uint8Array(b));
+    return await Promise.race([read, timeout]);
+  } catch (err) {
+    return `${(err as Error)?.name ?? "Error"}: ${(err as Error)?.message ?? err}`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** tus용 파일 읽기: 조각마다 실제 바이트를 읽어 넘깁니다. */
+const memoryChunkReader = {
+  async openFile(input: Blob) {
+    return {
+      size: input.size,
+      async slice(start: number, end: number) {
+        const last = Math.min(end, input.size);
+        const bytes = await readBytes(input, start, last, 60_000);
+        if (typeof bytes === "string") throw new Error(`파일 읽기 실패(${bytes})`);
+        // tus는 조각 크기를 value.size로 봅니다. 읽은 바이트로 메모리 Blob을 만들어 넘깁니다(파일 참조가 아님).
+        return { value: new Blob([bytes as BlobPart]), done: last >= input.size };
+      },
+      close() {},
+    };
+  },
+};
+
 /** 업로드 자리 만들기(서버가 Stream에 만들고, 직접 주소와 예비 경로 주소를 돌려줌). */
 async function createSlot(file: File): Promise<Slot | { error: string; status: number }> {
   let res: Response;
@@ -311,6 +355,8 @@ function runTus(file: File, uploadUrl: string, onProgress: (sent: number, total:
       retryDelays: [0, 2000, 5000, 10000, 20000, 30000],
       metadata: { filetype: file.type || "video/mp4" },
       storeFingerprintForResuming: false,
+      // 조각을 먼저 메모리로 읽어서 보냅니다(파일 참조를 그대로 보내면 일부 안드로이드에서 0바이트로 끊김).
+      fileReader: memoryChunkReader,
       onProgress: (s, total) => {
         sent = s;
         onProgress(s, total);
