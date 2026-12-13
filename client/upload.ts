@@ -234,6 +234,7 @@ async function uploadVideo(file: File) {
   finish();
   if (result.ok) {
     uploadedAt = Date.now();
+    redoMode = false;
     store.remove(resumeKey);
     if (stallLogged) clientLog("done", file, { sent: file.size, seconds: (Date.now() - started) / 1000 });
     uploading(false);
@@ -427,6 +428,7 @@ async function uploadAudio(blob: Blob, seconds: number | null) {
     } catch {}
     if (xhr.status >= 400) return setError("upload-err", body.error ?? "업로드에 실패했어요. 다시 시도해 주세요.");
     state = body as unknown as State;
+    redoMode = false;
     render();
   };
   xhr.onerror = () => {
@@ -479,10 +481,7 @@ function wireUpload() {
   const audioFile = $("audioFile") as HTMLInputElement;
   $("pickVideo").addEventListener("click", () => videoFile.click());
   const videoCapture = $("videoCapture") as HTMLInputElement;
-  $("captureVideo").addEventListener("click", (e) => {
-    e.preventDefault();
-    videoCapture.click();
-  });
+  $("captureVideo").addEventListener("click", () => videoCapture.click());
   videoCapture.addEventListener("change", () => {
     const f = videoCapture.files?.[0];
     videoCapture.value = "";
@@ -505,7 +504,9 @@ function wireUpload() {
   $("startRec").addEventListener("click", startRecording);
   $("stopRec").addEventListener("click", () => recorder?.stop());
   $("redo").addEventListener("click", () => {
-    show("step-upload", true);
+    // 다시 올리기: 다음에 화면을 다시 그려도 올리기 칸이 열려 있게 표시해 둡니다(새 파일이 올라가면 해제).
+    redoMode = true;
+    render();
     $("step-upload").scrollIntoView({ behavior: "smooth" });
   });
 }
@@ -555,6 +556,9 @@ $("backToEdit").addEventListener("click", (e) => {
 
 /** 이 브라우저에서 마지막으로 영상 전송을 끝낸 시각(직후 잠깐은 서버가 아직 '올리는 중'으로 볼 수 있음) */
 let uploadedAt = 0;
+/** "다시 올리기"를 눌러 올리기 칸을 연 상태(이미 올린 메시지가 있어도 열어 둠). */
+let redoMode = false;
+let redoFrom: string | null = null;
 
 /**
  * 서버에 '올리는 중'으로 남은 영상이 있는데 이 브라우저는 올리고 있지 않으면, 앞서 올리다 멈춘 것입니다
@@ -588,11 +592,15 @@ function render() {
   }
   const canUpload = !s.locked && s.consented;
   const processing = s.pending && !s.current;
-  show("step-upload", canUpload && !s.current && !s.pending);
+  // 새 파일이 준비되면(현재 메시지가 바뀌면) 다시 올리기 상태를 끝냅니다.
+  const curKey = JSON.stringify(s.current);
+  if (redoMode && redoFrom !== null && curKey !== redoFrom) redoMode = false;
+  if (!redoMode) redoFrom = curKey;
+  show("step-upload", canUpload && (!s.current || redoMode) && !s.pending);
   show("step-done", !!s.current || !!s.pending);
   show("processing", !!processing || (!!s.pending && s.pending.kind === "video"));
   show("done-msg", !!s.current && !s.pending);
-  show("redo-box", canUpload && !!s.current && !s.pending);
+  show("redo-box", canUpload && !!s.current && !s.pending && !redoMode);
   show("download-box", !!s.current);
   if (s.current) loadPreview();
   if (finished && !s.current && !s.pending) {

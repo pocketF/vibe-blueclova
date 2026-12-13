@@ -22,7 +22,7 @@ textarea{min-height:72px;resize:vertical}
 .pin{display:flex;gap:8px;align-items:center;margin-top:14px;font-size:15px}.pin input[type=checkbox]{width:20px;height:20px}
 button{font:inherit;border:0;border-radius:12px;padding:14px;width:100%;font-weight:700;cursor:pointer}
 .primary{background:#3182f6;color:#fff}.primary:disabled{opacity:.45}.ghost{background:#f2f4f6;color:#4e5968}
-.choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}.choices button{padding:18px 8px;line-height:1.3}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}.choices .wide{grid-column:1 / -1}.choices button{padding:18px 8px;line-height:1.3}
 .choices small{display:block;font-weight:400;font-size:12px;opacity:.8;margin-top:4px}
 .bar{height:10px;background:#f2f4f6;border-radius:99px;overflow:hidden;margin:12px 0 6px}.bar i{display:block;height:100%;background:#3182f6;width:0;transition:width .3s}
 .err{background:#fff0f1;color:#e42939;border-radius:10px;padding:10px 12px;margin-top:10px;font-size:14px}
@@ -122,16 +122,18 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                   아까 올리던 영상이 끝까지 올라가지 않았어요. 와이파이에서 화면을 켜 둔 채로 다시 골라 올려 주세요.
                 </div>
                 <div class="choices" id="choices">
-                  <button class="primary" type="button" id="pickVideo">
-                    🎥 영상 올리기<small>촬영하거나 앨범에서 선택</small>
+                  {/* 안드로이드 크롬은 앨범 선택 창에 카메라가 없어서, 촬영 버튼을 따로 둡니다. */}
+                  <button class="primary wide" type="button" id="captureVideo">
+                    📷 영상 촬영하기<small>카메라로 지금 바로 찍기</small>
+                  </button>
+                  <button class="ghost" type="button" id="pickVideo">
+                    🖼️ 앨범 영상<small>찍어 둔 영상 고르기</small>
                   </button>
                   <button class="ghost" type="button" id="startRec">
                     🎙️ 음성 녹음<small>지금 바로 녹음</small>
                   </button>
                 </div>
                 <div style="margin-top:10px;text-align:center" id="extraPicks">
-                  <a href="#" id="captureVideo" class="muted">카메라로 바로 찍기</a>
-                  <span class="muted"> · </span>
                   <a href="#" id="pickAudio" class="muted">음성 파일 올리기</a>
                 </div>
                 <input type="file" id="videoFile" accept="video/*" class="hidden" />
