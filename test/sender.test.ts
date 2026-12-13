@@ -204,12 +204,28 @@ describe("video upload via Stream", () => {
       env.DB.prepare(`INSERT INTO media (id, message_id, kind, stream_uid, status, created_at) VALUES (?, ?, 'video', ?, ?, ?)`)
         .bind(`lim-${i}`, msgId, i.toString(16).padStart(32, "0"), status, i)
         .run();
-    for (let i = 1; i <= 12; i++) await insert(i, "failed");
+    // 실패 시도 12번(정리 작업이 지운 것 포함: deleted인데 ready_at 없음)
+    for (let i = 1; i <= 6; i++) await insert(i, "failed");
+    for (let i = 7; i <= 12; i++) await insert(i, "deleted");
     const ok = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "1000" } });
     expect(ok.status).toBe(201);
     for (let i = 13; i <= 40; i++) await insert(i, "failed");
     const capped = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "1000" } });
     expect(capped.status).toBe(409);
+  });
+
+  it("끝까지 올라간 업로드는 나중에 지워져도 10번 횟수에 셉니다", async () => {
+    mockStream({});
+    const o = await newOrder("S-LIM2");
+    await consent(o.uploadToken);
+    const msgId = (await env.DB.prepare(`SELECT m.id FROM messages m WHERE m.order_id = ?`).bind(o.orderId).first<{ id: string }>())!.id;
+    for (let i = 1; i <= 10; i++) {
+      await env.DB.prepare(`INSERT INTO media (id, message_id, kind, stream_uid, status, created_at, ready_at) VALUES (?, ?, 'video', ?, 'deleted', ?, ?)`)
+        .bind(`rdy-${i}`, msgId, (1000 + i).toString(16).padStart(32, "0"), i, i)
+        .run();
+    }
+    const res = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "1000" } });
+    expect(res.status).toBe(409);
   });
 
   it("re-upload replaces the old video and deletes it from Stream", async () => {

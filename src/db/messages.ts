@@ -132,9 +132,13 @@ export async function uploadAllowed(db: D1Database, msg: MessageRow): Promise<st
   const locked = lockReason(msg);
   if (locked) return locked;
   if (!msg.consented_at) return "먼저 이름을 적고 동의해 주세요.";
-  // 휴대폰 망 문제 등으로 끝까지 못 올라간 시도(failed)는 다시 올리기 횟수에 세지 않습니다.
+  // 휴대폰 망 문제 등으로 끝까지 못 올라간 시도는 다시 올리기 횟수에 세지 않습니다.
+  // 한 번이라도 준비 완료된 업로드(ready_at 있음, 나중에 지워져도)와 지금 진행 중인 것만 셉니다.
+  // 실패한 시도가 정리 작업으로 'deleted'가 되어도 ready_at이 없으니 세지 않습니다.
   const row = await db
-    .prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN status != 'failed' THEN 1 ELSE 0 END) AS counted FROM media WHERE message_id = ?`)
+    .prepare(
+      `SELECT COUNT(*) AS n, SUM(CASE WHEN ready_at IS NOT NULL OR status IN ('uploading','processing') THEN 1 ELSE 0 END) AS counted FROM media WHERE message_id = ?`,
+    )
     .bind(msg.id)
     .first<{ n: number; counted: number | null }>();
   if ((row?.counted ?? 0) >= MAX_UPLOADS_PER_MESSAGE || (row?.n ?? 0) >= MAX_UPLOAD_ATTEMPTS_PER_MESSAGE) {
