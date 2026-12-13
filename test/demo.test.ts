@@ -189,6 +189,28 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect((await post({ phone: "010-1234-5678", tracking: "12-3" })).status).toBe(400);
   });
 
+  it("카페24 주문번호를 넣으면 그 번호로 만들고, /start에서 그 주문번호·휴대폰으로 올리기 화면이 열립니다", async () => {
+    const res = await post({ orderNo: "20261214-0000012", phone: "010-2222-3333" });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("20261214-0000012");
+    expect(html).toContain("/start?order=20261214-0000012");
+
+    const start = await req("/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: BASE },
+      body: new URLSearchParams({ orderNo: "20261214-0000012", phone: "01022223333" }).toString(),
+      redirect: "manual",
+    });
+    expect(start.status).toBe(303);
+    expect(start.headers.get("Location")).toMatch(/\/u\//);
+
+    // 같은 주문번호를 또 넣으면 알기 쉽게 알려 줍니다.
+    const again = await post({ orderNo: "20261214-0000012", phone: "010-2222-3333" });
+    expect(again.status).toBe(400);
+    expect(await again.text()).toContain("이 주문번호는 이미 넣었어요");
+  });
+
   it("결과 화면은 새로고침해도 주문이 또 생기지 않고, 진행 상황이 바뀝니다", async () => {
     const raw = await postRaw({ phone: "010-1234-5678" });
     expect(raw.status).toBe(303);
