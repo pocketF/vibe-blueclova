@@ -87,29 +87,81 @@ $("pinForm").addEventListener("submit", (e) => {
 });
 
 let dlTries = 0;
+let saved: File | null = null; // 아이폰: 받아 둔 파일(공유 창은 새로 누른 순간에만 열 수 있음)
+const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+/** 같은 출처 /file 을 받아 File로. 진행률을 보여 줍니다. 아직 준비 전이면 null + 진행률. */
+async function fetchFile(): Promise<File | { percent: number; error: boolean }> {
+  const res = await fetch(`${api}/file`, { headers: headers() });
+  if (res.status === 409) {
+    const d = await res.json();
+    return { percent: d.percent ?? 0, error: !!d.error };
+  }
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    throw new Error(d.error ?? "저장할 수 없어요. 잠시 뒤 다시 눌러 주세요.");
+  }
+  const type = res.headers.get("Content-Type") ?? "video/mp4";
+  const total = Number(res.headers.get("Content-Length") ?? 0);
+  const cd = res.headers.get("Content-Disposition") ?? "";
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd)?.[1];
+  const name = (star ? decodeURIComponent(star) : /filename="([^"]+)"/.exec(cd)?.[1]) ?? "flower-message.mp4";
+  const reader = res.body!.getReader();
+  const parts: BlobPart[] = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value as BlobPart);
+    got += value.length;
+    $("dlMsg").textContent = total ? `저장 파일 받는 중… ${Math.round((got / total) * 100)}%` : "저장 파일 받는 중…";
+  }
+  return new File(parts, name, { type });
+}
+
+function saveWithLink(file: File) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+async function shareToPhotos(file: File) {
+  try {
+    await navigator.share({ files: [file] });
+    $("dlMsg").textContent = "";
+  } catch (err) {
+    if ((err as Error)?.name === "AbortError") return; // 공유 창을 닫음
+    saveWithLink(file); // 공유가 안 되면 파일로 받기
+  }
+}
+
 async function download() {
   const btn = $("download") as HTMLButtonElement;
+  if (saved && isIOS) return shareToPhotos(saved);
   btn.disabled = true;
   try {
-    const res = await fetch(`${api}/download`, { headers: headers() });
-    const d = await res.json();
-    if (!res.ok) throw new Error(d.error ?? "저장할 수 없어요.");
-    if (d.ready) {
-      $("dlMsg").textContent = "";
-      const a = document.createElement("a");
-      a.href = d.url;
-      a.download = "";
-      a.rel = "noopener";
-      document.body.append(a);
-      a.click();
-      a.remove();
-      btn.disabled = false;
+    const got = await fetchFile();
+    if (!(got instanceof File)) {
+      if (got.error) throw new Error("저장 파일을 만들지 못했어요. 매장으로 문의해 주세요.");
+      $("dlMsg").textContent = `저장용 파일을 만드는 중이에요${got.percent ? ` (${got.percent}%)` : ""}. 잠시만 기다려 주세요.`;
+      if (++dlTries < 40) return void setTimeout(download, 4000);
+      throw new Error("시간이 걸리고 있어요. 잠시 뒤 다시 눌러 주세요.");
+    }
+    btn.disabled = false;
+    if (isIOS && navigator.canShare?.({ files: [got] })) {
+      // 아이폰은 받는 동안 '누른 순간'이 지나 공유 창을 바로 열 수 없어서, 한 번 더 누르게 합니다.
+      saved = got;
+      btn.textContent = "📲 사진 앱에 저장하기";
+      $("dlMsg").textContent = "준비됐어요. 위 버튼을 누른 뒤 '비디오 저장'(또는 '오디오 저장')을 고르세요.";
       return;
     }
-    if (d.error) throw new Error("저장 파일을 만들지 못했어요. 매장으로 문의해 주세요.");
-    $("dlMsg").textContent = `저장용 파일을 만드는 중이에요${d.percent ? ` (${d.percent}%)` : ""}. 잠시만 기다려 주세요.`;
-    if (++dlTries < 40) return void setTimeout(download, 4000);
-    throw new Error("시간이 걸리고 있어요. 잠시 뒤 다시 눌러 주세요.");
+    $("dlMsg").textContent = isIOS ? "파일 앱의 '다운로드'에 저장됐어요." : "저장했어요. 갤러리나 '내 파일' → 다운로드에서 볼 수 있어요.";
+    saveWithLink(got);
   } catch (err) {
     $("dlMsg").textContent = (err as Error).message;
     btn.disabled = false;

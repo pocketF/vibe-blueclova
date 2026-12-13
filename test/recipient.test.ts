@@ -314,3 +314,44 @@ describe("download", () => {
     expect(payload).toMatchObject({ sub: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", downloadable: true });
   });
 });
+
+describe("save file (same origin, for iPhone share)", () => {
+  it("audio: /file streams the R2 object as an attachment", async () => {
+    const { qr } = await setup({ link: true, upload: true });
+    const res = await req(`/api/c/${qr}/file`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Disposition")).toContain("attachment");
+    expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(0);
+  });
+
+  it("video: 409 while the MP4 is being made, then proxies the Stream MP4", async () => {
+    const { qr, orderId } = await setup({ link: true });
+    const msg = (await env.DB.prepare(`SELECT id FROM messages WHERE order_id=?`).bind(orderId).first<{ id: string }>())!;
+    await env.DB.prepare(`INSERT INTO media (id, message_id, kind, stream_uid, status, created_at) VALUES ('vid-f1', ?, 'video', '1234567890abcdef1234567890abcdef', 'ready', ?)`)
+      .bind(msg.id, Date.now())
+      .run();
+    await env.DB.prepare(`UPDATE messages SET current_media_id='vid-f1', status='ready' WHERE id=?`).bind(msg.id).run();
+    let dl: { status: string; percentComplete: number } = { status: "inprogress", percentComplete: 30 };
+    const original = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = new Request(input, init);
+      if (r.url.endsWith("/downloads/default.mp4")) return new Response(new Uint8Array([1, 2, 3, 4]), { headers: { "Content-Type": "video/mp4", "Content-Length": "4" } });
+      if (!r.url.includes("/downloads")) return original(input, init);
+      return Response.json({ result: { default: dl } });
+    });
+    const wait = await req(`/api/c/${qr}/file`);
+    expect(wait.status).toBe(409);
+    expect(await wait.json()).toEqual({ ready: false, percent: 30, error: false });
+    dl = { status: "ready", percentComplete: 100 };
+    const res = await req(`/api/c/${qr}/file`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("video/mp4");
+    expect(res.headers.get("Content-Disposition")).toMatch(/^attachment; filename="flower-message-\d{8}\.mp4"; filename\*=UTF-8''.+%EB%A9%94%EC%8B%9C%EC%A7%80_\d{8}\.mp4$/);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3, 4]));
+  });
+
+  it("locked message: /file needs the unlock token", async () => {
+    const { qr } = await setup({ link: true, upload: true, pin: "2468" });
+    expect((await req(`/api/c/${qr}/file`)).status).toBe(401);
+  });
+});
