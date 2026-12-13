@@ -295,30 +295,60 @@ function cameraOff(message: string) {
   show("camOff", true);
 }
 
-async function openStream(): Promise<boolean> {
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+let opening: Promise<boolean> | null = null;
+
+/** 카메라 열기. 동시에 두 번 열지 않고(자동 재시작과 버튼이 겹치지 않게), 실패하면 쉬었다가 다시 시도합니다. */
+function openStream(): Promise<boolean> {
+  opening ??= openStreamOnce().finally(() => (opening = null));
+  return opening;
+}
+
+async function openStreamOnce(): Promise<boolean> {
   const video = $("video") as HTMLVideoElement;
-  try {
-    stream?.getTracks().forEach((t) => t.stop());
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-      audio: false,
-    });
-    // 작은 스티커 QR을 가까이 대도 초점이 맞도록 연속 초점을 켭니다(지원하는 폰만).
-    const track = stream.getVideoTracks()[0];
-    const caps = (track?.getCapabilities?.() ?? {}) as { focusMode?: string[] };
-    if (track && caps.focusMode?.includes("continuous")) {
-      track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => {});
-    }
-    video.srcObject = stream;
-    await video.play();
-    lastTime = -1;
-    stuckSince = 0;
-    show("camOff", false);
-    return true;
-  } catch {
-    cameraOff("카메라가 꺼졌어요. 아래 버튼을 눌러 다시 켜 주세요.");
-    return false;
+  // 안드로이드는 이전 카메라를 놓는 데 시간이 걸려, 바로 다시 열면 "장치 사용 중"(NotReadableError)으로 실패합니다.
+  // 그래서 먼저 확실히 끄고 잠깐 기다린 뒤, 실패하면 0.5·1·2초 쉬며 다시 엽니다. 마지막에는 해상도 조건 없이 엽니다.
+  if (stream) {
+    stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+    video.srcObject = null;
+    await sleep(300);
   }
+  const hd: MediaStreamConstraints = { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false };
+  const plain: MediaStreamConstraints = { video: { facingMode: { ideal: "environment" } }, audio: false };
+  let lastErr = "";
+  for (const [i, wait] of [0, 500, 1000, 2000].entries()) {
+    if (wait) await sleep(wait);
+    try {
+      const s = await Promise.race([
+        navigator.mediaDevices.getUserMedia(i < 3 ? hd : plain),
+        sleep(8000).then(() => Promise.reject(new Error("timeout"))),
+      ]);
+      stream = s;
+      // 작은 스티커 QR을 가까이 대도 초점이 맞도록 연속 초점을 켭니다(지원하는 폰만).
+      const track = s.getVideoTracks()[0];
+      const caps = (track?.getCapabilities?.() ?? {}) as { focusMode?: string[] };
+      if (track && caps.focusMode?.includes("continuous")) {
+        track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => {});
+      }
+      video.srcObject = s;
+      await video.play().catch(() => {});
+      lastTime = -1;
+      stuckSince = 0;
+      show("camOff", false);
+      return true;
+    } catch (err) {
+      lastErr = (err as Error)?.name || (err as Error)?.message || "error";
+      // 권한 거부는 다시 해도 같으니 바로 멈춥니다.
+      if (lastErr === "NotAllowedError" || lastErr === "SecurityError") break;
+    }
+  }
+  cameraOff(
+    lastErr === "NotAllowedError"
+      ? "카메라 권한이 꺼져 있어요. 주소창 왼쪽 아이콘 → 권한에서 카메라를 허용한 뒤 다시 켜 주세요."
+      : `카메라가 꺼졌어요. 아래 버튼을 눌러 다시 켜 주세요. 계속 안 되면 이 화면을 새로고침해 주세요. (${lastErr})`,
+  );
+  return false;
 }
 
 async function keepAlive() {
@@ -335,10 +365,10 @@ async function keepAlive() {
     video.play().catch(() => {});
     return;
   }
-  // 재생 중인데 화면이 3초 넘게 그대로면(까만 화면) 다시 켭니다.
+  // 재생 중인데 화면이 6초 넘게 그대로면(까만 화면) 다시 켭니다.
   if (video.currentTime === lastTime) {
     stuckSince ||= Date.now();
-    if (Date.now() - stuckSince > 3000) {
+    if (Date.now() - stuckSince > 6000) {
       restarting = true;
       await openStream();
       restarting = false;
@@ -351,9 +381,10 @@ async function keepAlive() {
 
 async function startCamera() {
   if (!(await openStream())) {
-    prompt("err", "카메라를 켜지 못했어요", "브라우저 설정에서 카메라를 허용하거나, '코드 직접 입력'을 쓰세요.");
+    prompt("err", "카메라를 켜지 못했어요", "아래 '카메라 다시 켜기'를 누르거나, '코드 직접 입력'을 쓰세요.");
     return;
   }
+  if (!order && !card) idle(); // 앞서 뜬 "카메라를 켜지 못했어요"를 지웁니다
   detector ??= new BarcodeDetector({ formats: ["qr_code", "code_128", "code_39", "code_93", "ean_13", "itf", "codabar"] });
   if (ticking) return;
   ticking = true;
