@@ -192,7 +192,13 @@ async function uploadVideo(file: File) {
         try {
           if (body) msg = JSON.parse(body).error ?? msg;
         } catch {}
-        clientLog("error", file, { sent: sentBytes, seconds: (Date.now() - started) / 1000, message: String((err as Error)?.message ?? err) });
+        // 오류 문구에는 업로드 주소(토큰)가 들어 있으므로 주소는 지우고 보냅니다(서버도 한 번 더 지움).
+        const raw = String((err as Error)?.message ?? err);
+        clientLog("error", file, {
+          sent: sentBytes,
+          seconds: (Date.now() - started) / 1000,
+          message: raw.replace(/https?:\/\/\S+/g, "[주소]").replace(/\/api\/u\/\S+/g, "[주소]"),
+        });
         setError("upload-err", msg);
         resolve();
       },

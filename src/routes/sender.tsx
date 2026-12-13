@@ -180,6 +180,25 @@ senderApi.post("/:token/tus", async (c) => {
  * 메시지당 1시간에 20건까지만 저장합니다.
  */
 export const CLIENT_LOG_EVENTS = ["stall", "error", "retry", "done"] as const;
+
+/**
+ * 오류 문구 속 주소에는 업로드 토큰(/api/u/<토큰>/…)이나 Stream 일회용 업로드 주소가 들어 있을 수 있습니다.
+ * 저장·로그 전에 주소는 호스트와 경로 앞부분만 남기고 지웁니다.
+ */
+export function redactUrls(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  return text
+    .replace(/https?:\/\/[^\s"'<>)]+/gi, (u) => {
+      try {
+        const url = new URL(u);
+        return `${url.protocol}//${url.host}/${url.pathname.split("/")[1] ?? ""}/…`;
+      } catch {
+        return "[주소]";
+      }
+    })
+    .replace(/\/api\/u\/[^\s/"'<>)]+/g, "/api/u/…")
+    .replace(/\/tus\/[^\s"'<>)]+/g, "/tus/…");
+}
 senderApi.post("/:token/client-log", async (c) => {
   const msg = await load(c);
   if (!msg) return notFound(c);
@@ -195,7 +214,7 @@ senderApi.post("/:token/client-log", async (c) => {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : undefined);
   const detail = {
     event,
-    message: str(body.message, 300),
+    message: redactUrls(str(body.message, 600))?.slice(0, 300),
     fileType: str(body.fileType, 60),
     fileSize: num(body.fileSize),
     sent: num(body.sent),
