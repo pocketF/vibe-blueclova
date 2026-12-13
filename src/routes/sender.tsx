@@ -25,6 +25,7 @@ import { deleteMediaFile, downloadFor, playbackFor } from "../media";
 import { parseStartAccess, verifyPath, verifyStartAccess } from "../lib/signed-url";
 import { createTusUpload, deleteVideo, getVideo, StreamConfigError } from "../stream/client";
 import { SenderPage } from "../pages/sender";
+import { eventStatement } from "../db/events";
 
 export const MAX_VIDEO_BYTES = 2 * 1024 ** 3; // 2GB (5분 4K 영상 여유)
 export const MAX_AUDIO_BYTES = 30 * 1024 ** 2; // 30MB
@@ -171,6 +172,39 @@ senderApi.post("/:token/tus", async (c) => {
     "Tus-Resumable": "1.0.0",
     "Access-Control-Expose-Headers": "Location, Tus-Resumable",
   });
+});
+
+/**
+ * 업로드가 휴대폰에서 멈추거나 끊길 때 화면이 보내는 짧은 기록. 파일은 휴대폰 → Stream으로 직접 가서
+ * 서버에 흔적이 남지 않으므로, 원인(오류 문구, 기종·브라우저, 파일 형식·크기)을 알 수 있게 남깁니다.
+ * 메시지당 1시간에 20건까지만 저장합니다.
+ */
+export const CLIENT_LOG_EVENTS = ["stall", "error", "retry", "done"] as const;
+senderApi.post("/:token/client-log", async (c) => {
+  const msg = await load(c);
+  if (!msg) return notFound(c);
+  const body = await c.req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
+  const event = typeof body.event === "string" && (CLIENT_LOG_EVENTS as readonly string[]).includes(body.event) ? body.event : null;
+  if (!event) return c.json({ error: "bad event" }, 400);
+  const now = Date.now();
+  const recent = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events WHERE message_id = ? AND type = 'upload.client' AND created_at > ?`)
+    .bind(msg.id, now - 3_600_000)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= 20) return c.body(null, 204);
+  const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : undefined);
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : undefined);
+  const detail = {
+    event,
+    message: str(body.message, 300),
+    fileType: str(body.fileType, 60),
+    fileSize: num(body.fileSize),
+    sent: num(body.sent),
+    seconds: num(body.seconds),
+    ua: (c.req.header("User-Agent") ?? "").slice(0, 200),
+  };
+  console.warn("upload.client", msg.id, JSON.stringify(detail));
+  await eventStatement(c.env.DB, { type: "upload.client", actor: "sender", orderId: msg.order_id, messageId: msg.id, detail }, now).run();
+  return c.body(null, 204);
 });
 
 /** 음성: 작으니 Worker를 거쳐 R2에 바로 저장합니다. */
