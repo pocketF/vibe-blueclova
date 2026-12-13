@@ -10,6 +10,7 @@ import { checkPin, findCard, markFirstView, viewState, type CardView } from "../
 import type { AppBindings } from "../env";
 import { signUnlock, verifyUnlock } from "../lib/signed-url";
 import { downloadFor, playbackFor } from "../media";
+import { ensureMp4Download, signStreamToken, streamDownloadUrl } from "../stream/client";
 import { RecipientPage } from "../pages/recipient";
 
 export const recipientPages = new Hono<AppBindings>();
@@ -95,4 +96,53 @@ recipientApi.get("/:qr/download", async (c) => {
   const media = await getMedia(c.env.DB, v!.current_media_id!);
   if (!media) return c.json({ error: "받을 수 있는 파일이 없습니다." }, 404);
   return c.json(await downloadFor(c.env, media));
+});
+
+/**
+ * 저장용 파일을 우리 주소(같은 출처)로 내려줍니다. 아이폰 사파리는 다른 도메인(Stream) 파일 링크를
+ * 내려받지 못하고, 화면 스크립트가 파일을 받아 "공유 → 비디오 저장"으로 사진 앱에 넣어야 해서
+ * 같은 출처의 파일이 필요합니다. 안드로이드도 같은 파일을 받아 저장합니다.
+ * 영상 MP4가 아직 준비 전이면 409 { ready:false, percent }.
+ */
+/** 저장 파일 이름: "포켓플라워_메시지_20261213.mp4"(한국 날짜). 한글은 filename*로, 옛 브라우저용 ASCII 이름도 같이. */
+function saveName(brand: string, ext: string): string {
+  const kst = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, "");
+  const name = `${(brand || "꽃").replace(/[\\/:*?"<>|\s]+/g, "")}_메시지_${kst}.${ext}`;
+  return `attachment; filename="flower-message-${kst}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+recipientApi.get("/:qr/file", async (c) => {
+  const v = await findCard(c.env.DB, c.req.param("qr"));
+  if (viewState(v) !== "ready") return c.json({ error: "받을 수 있는 파일이 없습니다." }, 404);
+  const auth = await authorize(c, v!, undefined);
+  if (!auth.ok) return c.json(auth.body, auth.status);
+  const media = await getMedia(c.env.DB, v!.current_media_id!);
+  if (!media) return c.json({ error: "받을 수 있는 파일이 없습니다." }, 404);
+  const headers = new Headers({ "Cache-Control": "private, no-store" });
+  if (media.kind === "audio") {
+    const obj = media.r2_key ? await c.env.AUDIO.get(media.r2_key) : null;
+    if (!obj) return c.json({ error: "받을 수 있는 파일이 없습니다." }, 404);
+    const type = obj.httpMetadata?.contentType ?? "audio/mp4";
+    const ext = type.includes("webm") ? "webm" : type.includes("mpeg") ? "mp3" : "m4a";
+    headers.set("Content-Type", type);
+    headers.set("Content-Length", String(obj.size));
+    headers.set("Content-Disposition", saveName(loadConfig(c.env).brandName, ext));
+    return new Response(obj.body, { status: 200, headers });
+  }
+  const st = await ensureMp4Download(c.env, media.stream_uid!);
+  if (st.status !== "ready") return c.json({ ready: false, percent: Math.round(st.percent), error: st.status === "error" }, 409);
+  const url = streamDownloadUrl(c.env, await signStreamToken(c.env, media.stream_uid!, { ttlSeconds: 1800, downloadable: true }));
+  // "준비됨" 직후에는 Stream 파일이 아직 안 퍼져 잠깐 실패할 수 있어(12-13 아이폰 첫 시도 실패), 두 번 더 시도합니다.
+  let up = await fetch(url);
+  for (const wait of [1000, 2000]) {
+    if (up.ok && up.body) break;
+    await new Promise((ok) => setTimeout(ok, wait));
+    up = await fetch(url);
+  }
+  if (!up.ok || !up.body) return c.json({ ready: false, percent: 99, error: false }, 409);
+  headers.set("Content-Type", "video/mp4");
+  const len = up.headers.get("Content-Length");
+  if (len) headers.set("Content-Length", len);
+  headers.set("Content-Disposition", saveName(loadConfig(c.env).brandName, "mp4"));
+  return new Response(up.body, { status: 200, headers });
 });
