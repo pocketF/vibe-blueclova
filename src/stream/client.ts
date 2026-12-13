@@ -63,6 +63,8 @@ export interface StreamVideoState {
   readyToStream: boolean;
   duration: number | null;
   size: number | null;
+  width?: number | null;
+  height?: number | null;
 }
 
 export async function getVideo(env: Env, uid: string): Promise<StreamVideoState> {
@@ -71,7 +73,7 @@ export async function getVideo(env: Env, uid: string): Promise<StreamVideoState>
   if (res.status === 404) return { state: "missing", readyToStream: false, duration: null, size: null };
   if (!res.ok) throw new Error(`Stream 조회 실패: HTTP ${res.status}`);
   const body = (await res.json()) as {
-    result: { readyToStream: boolean; status?: { state?: string }; duration?: number; size?: number };
+    result: { readyToStream: boolean; status?: { state?: string }; duration?: number; size?: number; input?: { width?: number; height?: number } };
   };
   const r = body.result;
   return {
@@ -79,6 +81,8 @@ export async function getVideo(env: Env, uid: string): Promise<StreamVideoState>
     readyToStream: !!r.readyToStream,
     duration: typeof r.duration === "number" && r.duration >= 0 ? r.duration : null,
     size: typeof r.size === "number" ? r.size : null,
+    width: typeof r.input?.width === "number" && r.input.width > 0 ? r.input.width : null,
+    height: typeof r.input?.height === "number" && r.input.height > 0 ? r.input.height : null,
   };
 }
 

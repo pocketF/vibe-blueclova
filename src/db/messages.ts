@@ -31,6 +31,8 @@ export interface MediaRow {
   r2_key: string | null;
   duration_s: number | null;
   size_bytes: number | null;
+  width?: number | null;
+  height?: number | null;
   status: "uploading" | "processing" | "ready" | "failed" | "deleted";
   created_at: number;
 }
@@ -262,4 +264,10 @@ export async function findMediaByStreamUid(db: D1Database, uid: string): Promise
 
 export async function markMediaDeleted(db: D1Database, mediaId: string, now = Date.now()): Promise<void> {
   await db.prepare(`UPDATE media SET status = 'deleted', deleted_at = ? WHERE id = ?`).bind(now, mediaId).run();
+}
+
+/** 영상 가로·세로 크기 저장(재생 칸 모양용). 알 수 없는 값(0 이하)은 저장하지 않습니다. */
+export async function setMediaSize(db: D1Database, mediaId: string, width: number | null | undefined, height: number | null | undefined): Promise<void> {
+  if (!width || !height || width <= 0 || height <= 0) return;
+  await db.prepare(`UPDATE media SET width = ?, height = ? WHERE id = ?`).bind(Math.round(width), Math.round(height), mediaId).run();
 }

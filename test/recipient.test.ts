@@ -164,9 +164,23 @@ describe("playing a message", () => {
       .bind(msg.id, Date.now())
       .run();
     await env.DB.prepare(`UPDATE messages SET current_media_id='vid-r1', status='ready' WHERE id=?`).bind(msg.id).run();
+    // 크기를 모르는 영상은 Stream에 한 번 물어 저장하고, 재생 칸 모양용으로 돌려줍니다(세로 영상).
+    const original = globalThis.fetch;
+    let asked = 0;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = new Request(input, init);
+      if (!r.url.startsWith("https://api.cloudflare.com/")) return original(input, init);
+      asked++;
+      return Response.json({ result: { readyToStream: true, status: { state: "ready" }, duration: 9, input: { width: 1080, height: 1920 } } });
+    });
     const body = await (await open(qr)).json<any>();
     expect(body.playback.iframe).toMatch(/^https:\/\/customer-testcode\.cloudflarestream\.com\/[\w-]+\.[\w-]+\.[\w-]+\/iframe$/);
     expect(body.playback.iframe).not.toContain("ffffffff");
+    expect(body.playback).toMatchObject({ width: 1080, height: 1920 });
+    const again = await (await open(qr)).json<any>();
+    expect(again.playback).toMatchObject({ width: 1080, height: 1920 });
+    expect(asked).toBe(1);
+    spy.mockRestore();
   });
 });
 

@@ -16,6 +16,7 @@ import {
   markProcessing,
   markReady,
   saveDetails,
+  setMediaSize,
   STALE_UPLOAD_MS,
   uploadAllowed,
   type MessageRow,
@@ -70,6 +71,7 @@ export async function refreshPending(env: Env, ctx: { waitUntil(p: Promise<unkno
   }
   if (v.readyToStream && v.state === "ready") {
     const obsolete = await markReady(env.DB, pending.id, v.duration);
+    await setMediaSize(env.DB, pending.id, v.width, v.height);
     if (obsolete.length) {
       const job = Promise.all(obsolete.map((m) => deleteMediaFile(env, m))).catch((e) => console.error("필요 없는 파일 삭제 실패", e));
       ctx ? ctx.waitUntil(job) : await job;
