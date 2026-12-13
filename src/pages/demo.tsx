@@ -70,7 +70,7 @@ function Shell(props: { cfg: ServiceConfig; children: unknown }) {
   );
 }
 
-export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchError?: string }) {
+export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchError?: string; orderNo?: string }) {
   return (
     <Shell cfg={props.cfg}>
       <h1>시범 주문 만들기</h1>
@@ -86,7 +86,7 @@ export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchE
         <label class="f" for="orderNo">
           카페24 주문번호 (선택)
         </label>
-        <input type="text" id="orderNo" name="orderNo" maxlength={40} placeholder="예: 20261214-0000012" autocomplete="off" />
+        <input type="text" id="orderNo" name="orderNo" maxlength={40} placeholder="예: 20261214-0000012" autocomplete="off" value={props.orderNo || undefined} />
         <p class="muted">카페24에서 실제로 주문해 봤다면 그 주문번호와 주문할 때 쓴 휴대폰 번호를 넣으세요. 비우면 시험용 주문번호를 만들어요.</p>
         <label class="f" for="phone">
           주문자 휴대폰 번호 (보내는 분 역할)
