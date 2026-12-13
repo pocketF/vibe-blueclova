@@ -117,6 +117,9 @@ export function SenderPage(props: { cfg: ServiceConfig; recipientName?: string; 
                 <h2>
                   <span class="step">2</span>영상이나 음성을 올려 주세요
                 </h2>
+                <div id="stalled-note" class="err hidden">
+                  아까 올리던 영상이 끝까지 올라가지 않았어요. 와이파이에서 화면을 켜 둔 채로 다시 골라 올려 주세요.
+                </div>
                 <div class="choices" id="choices">
                   <button class="primary" type="button" id="pickVideo">
                     🎥 영상 올리기<small>촬영하거나 앨범에서 선택</small>

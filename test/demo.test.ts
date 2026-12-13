@@ -206,7 +206,13 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     const card = a.match(/id="qrLink" href="([^"]+)"/)![1]!;
     const link = await req(`/api/demo/pack/${key}/link`, { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ orderId: id, card }) });
     expect(link.status).toBe(200);
-    expect(await (await req(loc)).text()).toContain("2 포장 연결: <b>✓ 완료</b>");
+    const linkedPage = await (await req(loc)).text();
+    expect(linkedPage).toContain("2 포장 연결: <b>✓ 완료</b>");
+    // 단계별 탭: 처음엔 영상 올리기 탭, 각 화면은 새 탭으로 열립니다.
+    expect(a).toContain('data-initial="upload"');
+    for (const t of ["upload", "pack", "view"]) expect(a).toContain(`data-tab="${t}"`);
+    expect(a).toMatch(/id="packLink" href="[^"]+" target="_blank"/);
+    expect(linkedPage).toContain('data-initial="upload"'); // 영상은 아직이므로 여전히 1단계
     // 잘못된 키
     expect((await req("/demo/r/short")).status).toBe(404);
     expect((await req("/demo/r/AAAAAAAAAAAAAAAAAAAAAA")).status).toBe(404);
@@ -277,6 +283,8 @@ describe("QR 스티커 여러 장 출력 시험 /demo/batch", () => {
     const key = loc.split("/").pop()!;
     const page = await (await req(loc)).text();
     expect(page).toContain("주문과 스티커 연결 0/10");
+    expect(page).toContain('data-initial="print"');
+    expect(page).toContain("스티커 연결 0/10 · 영상 0/10");
 
     const stickers = await (await req(`${loc}/stickers`)).text();
     const codes = [...stickers.matchAll(/<div class="code">([A-Z0-9]{4})<br\/>([A-Z0-9]{4})<\/div>/g)].map((m) => `${m[1]}-${m[2]}`);
@@ -297,6 +305,7 @@ describe("QR 스티커 여러 장 출력 시험 /demo/batch", () => {
     const after = await (await req(loc)).text();
     expect(after).toContain("주문과 스티커 연결 1/10");
     expect(after).toContain(codes[5]!);
+    expect(after).toContain('data-initial="pack"');
   });
 
   it("주문마다 바로 출력: 만들 때 n번 주문에 스티커가 연결되고, 라벨에 번호가 찍힙니다", async () => {
@@ -310,7 +319,7 @@ describe("QR 스티커 여러 장 출력 시험 /demo/batch", () => {
     expect(stickers).toContain("주문별 QR 스티커 인쇄 (3장)");
     for (const n of ["1번", "2번", "3번"]) expect(stickers).toContain(n);
     // 연결된 카드라 받는 분 주소가 그 주문으로 열립니다(아직 영상 전이라 준비 중).
-    const card = page.match(/<a href="(https:\/\/msg\.test\/c\/[^"]+)">/)![1]!;
+    const card = page.match(/<a class="view" href="(https:\/\/msg\.test\/c\/[^"]+)"/)![1]!;
     expect((await req(card.replace(BASE, ""))).status).toBe(200);
   });
 
