@@ -22,7 +22,7 @@ import {
 } from "../db/messages";
 import type { AppBindings, Env } from "../env";
 import { deleteMediaFile, downloadFor, playbackFor } from "../media";
-import { parseStartAccess, verifyPath, verifyStartAccess } from "../lib/signed-url";
+import { parseStartAccess, signTusProxy, verifyPath, verifyStartAccess, verifyTusProxy } from "../lib/signed-url";
 import { createTusUpload, deleteVideo, getVideo, StreamConfigError } from "../stream/client";
 import { SenderPage } from "../pages/sender";
 import { eventStatement } from "../db/events";
@@ -167,11 +167,76 @@ senderApi.post("/:token/tus", async (c) => {
     c.executionCtx.waitUntil(deleteVideo(c.env, upload.uid).catch((e) => console.error("업로드 자리 삭제 실패", e)));
     return c.json({ error: "이제 메시지를 바꿀 수 없습니다. 화면을 새로 고쳐 주세요." }, 409);
   }
-  return c.body(null, 201, {
+  // 휴대폰이 Stream에 직접 붙지 못하는 망(일부 와이파이 등)에서 쓸 예비 경로: 우리 서버를 거쳐 같은 업로드 자리로 보냅니다.
+  const headers: Record<string, string> = {
     Location: upload.uploadUrl,
     "Tus-Resumable": "1.0.0",
-    "Access-Control-Expose-Headers": "Location, Tus-Resumable",
-  });
+    "Access-Control-Expose-Headers": "Location, Tus-Resumable, X-Proxy-Location",
+  };
+  if (c.env.MEDIA_URL_SECRET && isStreamUploadUrl(upload.uploadUrl)) {
+    const sig = await signTusProxy(c.env.MEDIA_URL_SECRET, mediaId, upload.uploadUrl);
+    headers["X-Proxy-Location"] = `/api/u/${c.req.param("token")}/tus-proxy/${mediaId}?u=${encodeURIComponent(upload.uploadUrl)}&sig=${sig}`;
+  }
+  return c.body(null, 201, headers);
+});
+
+/** Stream의 tus 업로드 주소인지(예비 경로가 다른 곳으로 요청을 보내지 않게). */
+export function isStreamUploadUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" && (u.hostname === "upload.cloudflarestream.com" || u.hostname === "upload.videodelivery.net" || u.hostname.endsWith(".cloudflarestream.com"));
+  } catch {
+    return false;
+  }
+}
+
+/** 예비 경로로 한 번에 받을 최대 조각 크기(브라우저는 10MB씩 보냄). */
+export const TUS_PROXY_MAX_CHUNK = 16 * 1024 * 1024;
+
+/**
+ * 업로드 예비 경로. 브라우저 → 이 서버 → Stream 업로드 주소로 tus HEAD/PATCH를 그대로 전달합니다.
+ * 서명(업로드 자리 + 주소)이 맞고, 그 업로드 자리가 이 메시지의 '올리는 중' 영상일 때만 받습니다.
+ */
+// Hono는 HEAD를 GET 처리기로 보냅니다. GET도 HEAD처럼 다룹니다(본문 없음).
+senderApi.on(["GET", "PATCH"], "/:token/tus-proxy/:mediaId", async (c) => {
+  const msg = await load(c);
+  if (!msg) return notFound(c);
+  const mediaId = c.req.param("mediaId");
+  const target = c.req.query("u") ?? "";
+  if (!c.env.MEDIA_URL_SECRET || !isStreamUploadUrl(target) || !(await verifyTusProxy(c.env.MEDIA_URL_SECRET, mediaId, target, c.req.query("sig")))) {
+    return c.json({ error: "업로드 주소가 올바르지 않습니다." }, 403);
+  }
+  if (lockReason(msg)) return c.json({ error: lockReason(msg) }, 409);
+  const media = await getMedia(c.env.DB, mediaId);
+  if (!media || media.message_id !== msg.id || media.kind !== "video" || media.status !== "uploading") {
+    return c.json({ error: "이 업로드는 끝났거나 새 업로드로 바뀌었습니다. 다시 골라 주세요." }, 410);
+  }
+  const fwd = new Headers({ "Tus-Resumable": c.req.header("Tus-Resumable") ?? "1.0.0" });
+  const method = c.req.raw.method === "PATCH" ? "PATCH" : "HEAD";
+  let body: ArrayBuffer | undefined;
+  if (method === "PATCH") {
+    const offset = c.req.header("Upload-Offset");
+    if (!offset || !/^\d+$/.test(offset)) return c.json({ error: "Upload-Offset이 없습니다." }, 400);
+    const declared = Number(c.req.header("Content-Length") ?? "0");
+    if (declared > TUS_PROXY_MAX_CHUNK) return c.json({ error: "조각이 너무 큽니다." }, 413);
+    body = await c.req.arrayBuffer();
+    if (body.byteLength > TUS_PROXY_MAX_CHUNK) return c.json({ error: "조각이 너무 큽니다." }, 413);
+    fwd.set("Upload-Offset", offset);
+    fwd.set("Content-Type", "application/offset+octet-stream");
+  }
+  let res: Response;
+  try {
+    res = await fetch(target, { method, headers: fwd, body });
+  } catch (err) {
+    console.error("예비 경로 전달 실패", err);
+    return c.json({ error: "영상 저장소에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요." }, 502);
+  }
+  const out: Record<string, string> = {};
+  for (const h of ["Upload-Offset", "Upload-Length", "Tus-Resumable", "Upload-Expires"]) {
+    const v = res.headers.get(h);
+    if (v !== null) out[h] = v;
+  }
+  return c.body(null, res.status as 200, out);
 });
 
 /**

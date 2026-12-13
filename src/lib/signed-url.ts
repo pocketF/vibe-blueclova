@@ -60,3 +60,16 @@ export function parseStartAccess(value: string, now = Date.now()): { messageId: 
 export async function verifyStartAccess(secret: string, parsed: { messageId: string; exp: string; sig: string }, tokenHash: string): Promise<boolean> {
   return timingSafeEqual(await mac(secret, `start|${parsed.messageId}|${parsed.exp}|${tokenHash}`), parsed.sig);
 }
+
+/**
+ * 업로드 예비 경로(우리 서버를 거쳐 Stream으로 보내기)용 서명. 업로드 자리(media id)와 Stream 업로드 주소를 묶어,
+ * 다른 주소로 보내게 바꿀 수 없게 합니다. 업로드 자리가 '올리는 중'일 때만 쓰이므로 따로 만료는 두지 않습니다.
+ */
+export async function signTusProxy(secret: string, mediaId: string, uploadUrl: string): Promise<string> {
+  return mac(secret, `tusproxy|${mediaId}|${uploadUrl}`);
+}
+
+export async function verifyTusProxy(secret: string, mediaId: string, uploadUrl: string, sig: string | undefined): Promise<boolean> {
+  if (!sig) return false;
+  return timingSafeEqual(await mac(secret, `tusproxy|${mediaId}|${uploadUrl}`), sig);
+}

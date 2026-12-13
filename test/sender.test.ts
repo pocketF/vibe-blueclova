@@ -144,6 +144,57 @@ describe("video upload via Stream", () => {
     expect(payload).toMatchObject({ sub: uid, kid: "key1" });
   });
 
+  it("예비 경로: 서명된 주소로만 Stream 업로드 주소에 HEAD/PATCH를 전달합니다", async () => {
+    const videos: Record<string, { state: string; ready: boolean }> = {};
+    mockStream(videos);
+    const forwarded: { method: string; url: string; offset: string | null; size: number }[] = [];
+    const original = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch");
+    const prev = spy.getMockImplementation()!;
+    spy.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = new Request(input, init);
+      if (r.url.startsWith("https://upload.videodelivery.net/")) {
+        const size = r.method === "PATCH" ? (await r.arrayBuffer()).byteLength : 0;
+        forwarded.push({ method: r.method, url: r.url, offset: r.headers.get("Upload-Offset"), size });
+        if (r.method === "HEAD") return new Response(null, { status: 200, headers: { "Upload-Offset": "0", "Upload-Length": "5000000", "Tus-Resumable": "1.0.0" } });
+        return new Response(null, { status: 204, headers: { "Upload-Offset": String(Number(r.headers.get("Upload-Offset")) + size), "Tus-Resumable": "1.0.0" } });
+      }
+      return prev(input, init);
+    });
+    void original;
+    const o = await newOrder("S-PX");
+    await consent(o.uploadToken);
+    const res = await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "5000000" } });
+    const direct = res.headers.get("Location")!;
+    const proxy = res.headers.get("X-Proxy-Location")!;
+    expect(proxy).toMatch(new RegExp(`^/api/u/${o.uploadToken}/tus-proxy/[0-9a-f-]{36}\\?u=`));
+
+    const head = await req(proxy, { method: "HEAD", headers: { "Tus-Resumable": "1.0.0" } });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("Upload-Offset")).toBe("0");
+    const chunk = new Uint8Array(1234);
+    const patch = await req(proxy, {
+      method: "PATCH",
+      headers: { "Tus-Resumable": "1.0.0", "Upload-Offset": "0", "Content-Type": "application/offset+octet-stream", Origin: BASE },
+      body: chunk,
+    });
+    expect(patch.status).toBe(204);
+    expect(patch.headers.get("Upload-Offset")).toBe("1234");
+    expect(forwarded.map((f) => [f.method, f.url, f.size])).toEqual([
+      ["HEAD", direct, 0],
+      ["PATCH", direct, 1234],
+    ]);
+
+    // 주소를 바꾸거나 서명이 틀리면 거절, 다른 곳으로는 보내지 않습니다.
+    const other = proxy.replace(/u=[^&]+/, `u=${encodeURIComponent("https://evil.example/tus/x")}`);
+    expect((await req(other, { method: "HEAD" })).status).toBe(403);
+    expect((await req(proxy.replace(/sig=.{4}/, "sig=AAAA"), { method: "HEAD" })).status).toBe(403);
+    // 새 업로드로 바뀌면 이전 자리는 410
+    await req(`/api/u/${o.uploadToken}/tus`, { method: "POST", headers: { "Upload-Length": "5000000" } });
+    expect((await req(proxy, { method: "HEAD" })).status).toBe(410);
+    expect(forwarded).toHaveLength(2);
+  });
+
   it("re-upload replaces the old video and deletes it from Stream", async () => {
     const videos: Record<string, { state: string; ready: boolean }> = {};
     const calls = mockStream(videos);
