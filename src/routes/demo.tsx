@@ -16,17 +16,18 @@ import { createOrder, normalizeTracking } from "../db/orders";
 import type { AppBindings } from "../env";
 import { createMiddleware } from "hono/factory";
 import { makePackApi } from "./pack";
+import { linkCard } from "../db/pack";
 import { PackPage } from "../pages/pack";
 import { qrSvg } from "../lib/qr";
 import { kstDate } from "../lib/time";
 import { sha256Hex } from "../lib/hash";
 import { randomToken } from "../lib/random";
 import { computeDeleteAt } from "../lib/retention";
-import { DemoFormPage, DemoResultPage } from "../pages/demo";
+import { DemoBatchPage, DemoFormPage, DemoResultPage } from "../pages/demo";
 import { LabelsPrintPage, parseLabelSize } from "../pages/labels";
 
 /** 하루(한국 날짜)에 만들 수 있는 시범 주문 수. 시험 사이트라도 무한히 쌓이지 않게 막습니다. */
-export const DEMO_DAILY_LIMIT = 30;
+export const DEMO_DAILY_LIMIT = 60;
 const GENERATED_MARK = " · 시험용 송장";
 /** 시범 주문·카드의 created_by 앞머리. 뒤에 참가자 키의 해시가 붙습니다. */
 export const DEMO_ACTOR_PREFIX = "demo:";
@@ -78,6 +79,32 @@ function randomDigits(n: number): string {
   return String(buf[0]! % 10 ** n).padStart(n, "0");
 }
 
+/**
+ * 하루 한도는 읽고 비교하지 않고, 한 문장(upsert)으로 n건 자리를 먼저 잡아 동시 요청에도 넘지 않게 합니다.
+ * verify_attempts 표를 함께 쓰며, locked_until을 그날 끝으로 두어 정리 작업이 그날 기록을 지우지 않게 합니다.
+ * 넘치면 잡은 자리를 바로 돌려놓고 ok=false. 만들다 실패하면 refund()로 돌려놓습니다.
+ */
+async function reserveQuota(db: D1Database, n: number, now: number) {
+  const dayStart = kstDayStart(now);
+  const quotaKey = `demo|${kstDate(now)}`;
+  const reserved = await db
+    .prepare(
+      `INSERT INTO verify_attempts (key, failures, window_start, locked_until) VALUES (?1, ?4, ?2, ?3)
+       ON CONFLICT(key) DO UPDATE SET failures = failures + ?4
+       RETURNING failures`,
+    )
+    .bind(quotaKey, dayStart, dayStart + 86_400_000, n)
+    .first<{ failures: number }>();
+  const refund = async (k = n) => {
+    if (k > 0) await db.prepare(`UPDATE verify_attempts SET failures = max(failures - ?, 0) WHERE key = ?`).bind(k, quotaKey).run();
+  };
+  if ((reserved?.failures ?? Infinity) > DEMO_DAILY_LIMIT) {
+    await refund();
+    return { ok: false as const, refund };
+  }
+  return { ok: true as const, refund };
+}
+
 demoPages.post("/", async (c) => {
   const cfg = loadConfig(c.env);
   const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
@@ -87,20 +114,9 @@ demoPages.post("/", async (c) => {
   const ownTracking = typeof form.tracking === "string" ? normalizeTracking(form.tracking.slice(0, 60)) : null;
   const now = Date.now();
 
-  // 하루 한도는 읽고 비교하지 않고, 한 문장(upsert)으로 자리를 먼저 잡아 동시 요청에도 넘지 않게 합니다.
-  // verify_attempts 표를 함께 쓰며, locked_until을 그날 끝으로 두어 정리 작업이 그날 기록을 지우지 않게 합니다.
-  const dayStart = kstDayStart(now);
-  const quotaKey = `demo|${kstDate(now)}`;
-  const reserved = await c.env.DB.prepare(
-    `INSERT INTO verify_attempts (key, failures, window_start, locked_until) VALUES (?1, 1, ?2, ?3)
-     ON CONFLICT(key) DO UPDATE SET failures = failures + 1
-     RETURNING failures`,
-  )
-    .bind(quotaKey, dayStart, dayStart + 86_400_000)
-    .first<{ failures: number }>();
-  const refund = () => c.env.DB.prepare(`UPDATE verify_attempts SET failures = max(failures - 1, 0) WHERE key = ?`).bind(quotaKey).run();
-  if ((reserved?.failures ?? Infinity) > DEMO_DAILY_LIMIT) {
-    await refund();
+  const quota = await reserveQuota(c.env.DB, 1, now);
+  const refund = quota.refund;
+  if (!quota.ok) {
     return c.html(<DemoFormPage cfg={cfg} error={`오늘은 시범 주문을 ${DEMO_DAILY_LIMIT}건까지 만들 수 있어요. 내일 다시 해 주세요.`} />, 429);
   }
 
@@ -201,5 +217,169 @@ demoPages.get("/r/:key/label", async (c) => {
   c.header("Cache-Control", "no-store");
   return c.html(
     <LabelsPrintPage cards={[{ url: cardUrl(base, card.qr_token), code: card.short_code }]} size={parseLabelSize(c.req.query("w"), c.req.query("h"))} brand={loadConfig(c.env).brandName} />,
+  );
+});
+
+/** 묶음 시험에서 한 번에 만드는 최대 주문·스티커 수 */
+export const DEMO_BATCH_MAX = 10;
+const PER_ORDER_MARK = " · 주문별 출력";
+
+/**
+ * 묶음 시험: 시범 주문 N건(시험용 송장 포함)과 서로 다른 QR 스티커 N장을 한 번에 만듭니다.
+ * 스티커와 시험 송장을 라벨 프린터로 뽑아, 포장 화면에서 송장 → 스티커를 찍어 주문과 연결해 보는 용도입니다.
+ * 모두 같은 참가자 키에 묶여, 시범 포장 화면은 이 주문·스티커만 다룹니다.
+ */
+demoPages.post("/batch", async (c) => {
+  const cfg = loadConfig(c.env);
+  const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+  const phone = typeof form.phone === "string" ? form.phone.slice(0, 30) : "";
+  const count = Number(typeof form.count === "string" ? form.count : "");
+  // premap: 스티커를 미리 뽑아 포장 때 송장 → 스티커로 연결(지금 방식)
+  // perorder: 주문마다 그 주문 전용 스티커를 바로 뽑음(만들 때 이미 연결, 포장 스캔 없음)
+  const perOrder = form.mode === "perorder";
+  if (!Number.isInteger(count) || count < 1 || count > DEMO_BATCH_MAX) {
+    return c.html(<DemoFormPage cfg={cfg} batchError={`장수는 1~${DEMO_BATCH_MAX}장으로 넣어 주세요.`} />, 400);
+  }
+  const now = Date.now();
+  const quota = await reserveQuota(c.env.DB, count, now);
+  if (!quota.ok) {
+    return c.html(<DemoFormPage cfg={cfg} batchError={`오늘 만들 수 있는 시범 주문(${DEMO_DAILY_LIMIT}건)을 넘어요. 장수를 줄이거나 내일 해 주세요.`} />, 429);
+  }
+
+  const key = randomToken();
+  const actor = await demoActor(key);
+  const deleteAt = computeDeleteAt({ shippedAt: now, firstViewedAt: null }, cfg);
+  const date = kstDate(now).replace(/-/g, "");
+  let made = 0;
+  const orderIds: string[] = [];
+  for (let n = 1; n <= count; n++) {
+    let ok = false;
+    for (let i = 0; i < 3 && !ok; i++) {
+      const order = await createOrder(
+        c.env.DB,
+        { orderNo: `TEST-${date}-${randomDigits(6)}`, recipientName: `시험 받는 분 ${n}`, buyerName: "시범 주문", buyerPhone: phone, shipDate: kstDate(now), trackingNo: `9${randomDigits(10)}` },
+        { staff: actor, dataKey: c.env.DATA_KEY, now },
+      );
+      if (order.ok) {
+        ok = true;
+        orderIds.push(order.orderId);
+        await c.env.DB.prepare(`UPDATE messages SET delete_at = ? WHERE order_id = ? AND delete_at IS NULL`).bind(deleteAt, order.orderId).run();
+      } else if (order.error !== "이미 등록된 주문입니다." && order.error !== "다른 주문에 이미 있는 송장번호입니다.") {
+        // 휴대폰 번호 오류 같은 것은 다시 해도 같으므로 멈춥니다(첫 건에서만 날 수 있음).
+        await quota.refund(count - made);
+        return c.html(<DemoFormPage cfg={cfg} batchError={order.error} />, 400);
+      }
+    }
+    if (!ok) break;
+    made++;
+  }
+  if (made < count) await quota.refund(count - made);
+  if (made === 0) return c.html(<DemoFormPage cfg={cfg} batchError="시범 주문을 만들지 못했어요. 다시 해 주세요." />, 500);
+  const batchId = await createBatch(c.env.DB, made, { staff: actor, note: `시범 묶음 ${made}건${perOrder ? PER_ORDER_MARK : ""}`, now });
+  if (perOrder) {
+    // 주문서마다 출력하는 방식: 만들 때 n번 주문에 n번째 스티커를 바로 연결합니다(포장 스캔과 같은 연결 함수).
+    const tokens = await c.env.DB.prepare(`SELECT qr_token FROM cards WHERE batch_id = ? ORDER BY rowid`).bind(batchId).all<{ qr_token: string }>();
+    for (let i = 0; i < orderIds.length; i++) {
+      await linkCard(c.env.DB, { orderId: orderIds[i]!, card: tokens.results[i]!.qr_token }, { staff: actor, cfg, now });
+    }
+  }
+  return c.redirect(`/demo/b/${key}`, 303);
+});
+
+interface BatchRow {
+  order_id: string;
+  order_no: string;
+  tracking_no: string;
+  recipient_name: string | null;
+  has_media: number;
+  first_viewed_at: number | null;
+  card_code: string | null;
+  card_token: string | null;
+}
+
+async function loadBatch(db: D1Database, actor: string) {
+  const orders = await db
+    .prepare(
+      `SELECT o.id AS order_id, o.order_no, o.tracking_no, o.recipient_name, m.current_media_id IS NOT NULL AS has_media, m.first_viewed_at,
+              (SELECT c.short_code FROM cards c WHERE c.order_id = o.id AND c.status = 'linked') AS card_code,
+              (SELECT c.qr_token FROM cards c WHERE c.order_id = o.id AND c.status = 'linked') AS card_token
+       FROM orders o JOIN messages m ON m.order_id = o.id WHERE o.created_by = ? ORDER BY o.created_at, o.rowid`,
+    )
+    .bind(actor)
+    .all<BatchRow>();
+  const cards = await db
+    .prepare(`SELECT c.qr_token, c.short_code, b.note FROM cards c JOIN card_batches b ON b.id = c.batch_id WHERE b.created_by = ? ORDER BY c.short_code`)
+    .bind(actor)
+    .all<{ qr_token: string; short_code: string; note: string | null }>();
+  const perOrder = (cards.results[0]?.note ?? "").endsWith(PER_ORDER_MARK);
+  return { orders: orders.results, cards: cards.results, perOrder };
+}
+
+const trackingTail = (t: string) => t.slice(-4);
+
+demoPages.get("/b/:key", async (c) => {
+  const key = c.req.param("key");
+  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const { orders, cards, perOrder } = await loadBatch(c.env.DB, await demoActor(key));
+  if (orders.length === 0 || cards.length === 0) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const base = c.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
+  return c.html(
+    <DemoBatchPage
+      cfg={loadConfig(c.env)}
+      perOrder={perOrder}
+      stickersUrl={`/demo/b/${key}/stickers`}
+      invoicesUrl={`/demo/b/${key}/invoices`}
+      packUrl={`${base}/demo/pack/${key}`}
+      packQrSvg={qrSvg(`${base}/demo/pack/${key}`)}
+      cardCount={cards.length}
+      rows={orders.map((o, i) => ({
+        n: i + 1,
+        orderNo: o.order_no,
+        trackingTail: trackingTail(o.tracking_no),
+        startUrl: `${base}/start?order=${encodeURIComponent(o.order_no)}`,
+        cardCode: o.card_code,
+        cardUrl: o.card_token ? cardUrl(base, o.card_token) : null,
+        uploaded: !!o.has_media,
+        viewed: o.first_viewed_at !== null,
+      }))}
+    />,
+  );
+});
+
+/** 묶음의 QR 스티커 전부(서로 다른 코드)를 라벨 프린터로 인쇄 */
+demoPages.get("/b/:key/stickers", async (c) => {
+  const key = c.req.param("key");
+  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const { orders, cards, perOrder } = await loadBatch(c.env.DB, await demoActor(key));
+  if (cards.length === 0) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const base = c.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
+  const brand = loadConfig(c.env).brandName;
+  // 주문별 출력: 주문 순서대로, 라벨에 주문 순번과 송장 끝 4자리를 찍어 어느 주문에 붙일지 보이게 합니다.
+  const items = perOrder
+    ? orders.filter((o) => o.card_token).map((o, i) => ({ url: cardUrl(base, o.card_token!), code: o.card_code ?? "", lines: [brand || "영상 메시지", `${i + 1}번`, trackingTail(o.tracking_no)] }))
+    : cards.map((x) => ({ url: cardUrl(base, x.qr_token), code: x.short_code }));
+  return c.html(
+    <LabelsPrintPage
+      title={perOrder ? "주문별 QR 스티커 인쇄" : undefined}
+      cards={items}
+      size={parseLabelSize(c.req.query("w"), c.req.query("h"))}
+      brand={brand}
+    />,
+  );
+});
+
+/** 묶음의 시험 송장(송장번호 QR + 순번)을 같은 라벨 프린터로 인쇄. 실제 송장 대신 포장 화면에서 찍습니다. */
+demoPages.get("/b/:key/invoices", async (c) => {
+  const key = c.req.param("key");
+  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  const { orders } = await loadBatch(c.env.DB, await demoActor(key));
+  if (orders.length === 0) return c.json({ error: "찾을 수 없습니다." }, 404);
+  return c.html(
+    <LabelsPrintPage
+      title="시험 송장 인쇄"
+      cards={orders.map((o, i) => ({ url: o.tracking_no, code: "", lines: ["시험 송장", `${i + 1}번`, trackingTail(o.tracking_no)] }))}
+      size={parseLabelSize(c.req.query("w"), c.req.query("h"))}
+      brand={loadConfig(c.env).brandName}
+    />,
   );
 });

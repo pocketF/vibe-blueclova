@@ -1,5 +1,5 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import app from "../src/index";
 import type { Env } from "../src/env";
 import { DEMO_ACTOR_PREFIX, DEMO_DAILY_LIMIT, demoActor } from "../src/routes/demo";
@@ -258,5 +258,68 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     for (let i = before!.n; i < DEMO_DAILY_LIMIT; i++) expect((await post({ phone: "010-1234-5678" })).status).toBe(200);
     const res = await post({ phone: "010-1234-5678" });
     expect(res.status).toBe(429);
+  });
+});
+
+describe("QR 스티커 여러 장 출력 시험 /demo/batch", () => {
+  // 앞 시험이 하루 한도를 채워 두므로 비웁니다.
+  beforeEach(async () => {
+    await env.DB.prepare(`DELETE FROM verify_attempts WHERE key LIKE 'demo|%'`).run();
+  });
+  const postBatch = (body: Record<string, string>) =>
+    req("/demo/batch", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: BASE }, body: new URLSearchParams(body).toString(), redirect: "manual" });
+
+  it("미리 뽑기: 주문 10건과 서로 다른 스티커 10장, 송장 → 스티커 연결이 표에 보입니다", async () => {
+    const res = await postBatch({ phone: "010-1234-5678", count: "10", mode: "premap" });
+    expect(res.status).toBe(303);
+    const loc = res.headers.get("Location")!;
+    expect(loc).toMatch(/^\/demo\/b\/[A-Za-z0-9_-]{22}$/);
+    const key = loc.split("/").pop()!;
+    const page = await (await req(loc)).text();
+    expect(page).toContain("주문과 스티커 연결 0/10");
+
+    const stickers = await (await req(`${loc}/stickers`)).text();
+    const codes = [...stickers.matchAll(/<div class="code">([A-Z0-9]{4})<br\/>([A-Z0-9]{4})<\/div>/g)].map((m) => `${m[1]}-${m[2]}`);
+    expect(codes).toHaveLength(10);
+    expect(new Set(codes).size).toBe(10);
+    expect(stickers).toContain("@page{size:40mm 30mm");
+
+    const invoices = await (await req(`${loc}/invoices`)).text();
+    expect(invoices).toContain("시험 송장 인쇄 (10장)");
+    expect(invoices).toContain("10번");
+
+    // 포장 화면 API로 3번째 주문에 스티커 하나 연결
+    const actor = await demoActor(key);
+    const orders = (await env.DB.prepare(`SELECT id FROM orders WHERE created_by = ? ORDER BY created_at, rowid`).bind(actor).all<{ id: string }>()).results;
+    expect(orders).toHaveLength(10);
+    const link = await req(`/api/demo/pack/${key}/link`, { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE }, body: JSON.stringify({ orderId: orders[2]!.id, card: codes[5] }) });
+    expect(link.status).toBe(200);
+    const after = await (await req(loc)).text();
+    expect(after).toContain("주문과 스티커 연결 1/10");
+    expect(after).toContain(codes[5]!);
+  });
+
+  it("주문마다 바로 출력: 만들 때 n번 주문에 스티커가 연결되고, 라벨에 번호가 찍힙니다", async () => {
+    const res = await postBatch({ phone: "010-1234-5678", count: "3", mode: "perorder" });
+    expect(res.status).toBe(303);
+    const loc = res.headers.get("Location")!;
+    const page = await (await req(loc)).text();
+    expect(page).toContain("주문과 스티커 연결 3/3");
+    expect(page).not.toContain("invoicesLink");
+    const stickers = await (await req(`${loc}/stickers`)).text();
+    expect(stickers).toContain("주문별 QR 스티커 인쇄 (3장)");
+    for (const n of ["1번", "2번", "3번"]) expect(stickers).toContain(n);
+    // 연결된 카드라 받는 분 주소가 그 주문으로 열립니다(아직 영상 전이라 준비 중).
+    const card = page.match(/<a href="(https:\/\/msg\.test\/c\/[^"]+)">/)![1]!;
+    expect((await req(card.replace(BASE, ""))).status).toBe(200);
+  });
+
+  it("장수가 범위를 벗어나거나 꺼져 있으면 만들지 않습니다", async () => {
+    expect((await postBatch({ phone: "010-1234-5678", count: "11" })).status).toBe(400);
+    expect((await postBatch({ phone: "010-1234-5678", count: "0" })).status).toBe(400);
+    expect((await postBatch({ phone: "12345", count: "2" })).status).toBe(400);
+    expect((await req("/demo/b/AAAAAAAAAAAAAAAAAAAAAA")).status).toBe(404);
+    const off = await req("/demo/batch", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: BASE }, body: "phone=01012345678&count=2" }, { ...onEnv, DEMO_ORDERS: undefined } as Env);
+    expect(off.status).toBe(404);
   });
 });
