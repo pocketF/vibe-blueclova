@@ -46,7 +46,8 @@ const demoOnly = createMiddleware<AppBindings>(async (c, next) => {
 export const demoPages = new Hono<AppBindings>();
 demoPages.use("*", demoOnly, sameOriginWrites);
 
-demoPages.get("/", (c) => c.html(<DemoFormPage cfg={loadConfig(c.env)} />));
+// 카페24 주문완료 화면의 "영상 메시지 올리기" 버튼이 ?order=<주문번호>로 엽니다. 번호를 미리 채워 둡니다.
+demoPages.get("/", (c) => c.html(<DemoFormPage cfg={loadConfig(c.env)} orderNo={(c.req.query("order") ?? "").trim().slice(0, 40)} />));
 
 /** 시범 포장 화면: 관리 화면의 포장 스캔과 같은 화면, API만 /api/demo/pack */
 demoPages.get("/pack/:key", (c) => {

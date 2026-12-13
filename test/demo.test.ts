@@ -205,6 +205,10 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect(start.status).toBe(303);
     expect(start.headers.get("Location")).toMatch(/\/u\//);
 
+    // 카페24 주문완료 화면 버튼(/demo?order=)은 번호를 미리 채워 둡니다.
+    const pre = await req("/demo?order=20261214-0000099");
+    expect(await pre.text()).toContain('value="20261214-0000099"');
+
     // 같은 주문번호를 또 넣으면 알기 쉽게 알려 줍니다.
     const again = await post({ orderNo: "20261214-0000012", phone: "010-2222-3333" });
     expect(again.status).toBe(400);
