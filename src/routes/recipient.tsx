@@ -1,5 +1,5 @@
 /**
- * 받는 분: QR 카드 주소 /c/{카드 토큰}
+ * 받는 분: QR 카드 주소 /{12자 카드 토큰} (예전 카드는 /c/{22자 토큰})
  * 재생 주소는 화면 스크립트가 따로 요청할 때만 만들고, 그때 "처음 재생"으로 기록합니다
  * (카톡 링크 미리보기 같은 자동 방문이 재생으로 잡히지 않도록).
  */
@@ -17,8 +17,9 @@ export const recipientApi = new Hono<AppBindings>();
 
 type Ctx = Context<AppBindings>;
 
-recipientPages.get("/:qr", async (c) => {
-  const v = await findCard(c.env.DB, c.req.param("qr"));
+/** 받는 분 화면. /c/:qr 와 짧은 주소 /:qr(12자 대문자 토큰) 모두 여기로 옵니다. */
+export async function recipientPage(c: Ctx) {
+  const v = await findCard(c.env.DB, c.req.param("qr") ?? "");
   const state = viewState(v);
   c.header("Cache-Control", "no-store");
   const locked = !!v?.pin_hash;
@@ -33,7 +34,9 @@ recipientPages.get("/:qr", async (c) => {
     />,
     state === "unknown" ? 404 : 200,
   );
-});
+}
+
+recipientPages.get("/:qr", recipientPage);
 
 recipientApi.use("*", async (c, next) => {
   await next();

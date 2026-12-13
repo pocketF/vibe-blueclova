@@ -10,7 +10,7 @@ import type { AppBindings, Env } from "./env";
 import { adminPages } from "./routes/admin";
 import { mediaFiles, senderApi, senderPages } from "./routes/sender";
 import { webhooks } from "./routes/webhooks";
-import { recipientApi, recipientPages } from "./routes/recipient";
+import { recipientApi, recipientPage, recipientPages } from "./routes/recipient";
 import { startPages } from "./routes/start";
 import { demoPackApi, demoPages } from "./routes/demo";
 
@@ -61,6 +61,8 @@ app.route("/media", mediaFiles);
 app.route("/api/webhooks", webhooks);
 app.route("/c", recipientPages);
 app.route("/api/c", recipientApi);
+// 새 카드 QR의 짧은 주소: HTTPS://도메인/<12자 대문자 토큰> (QR을 단순하게 만들려고 /c/ 없이)
+app.get("/:qr{[0-9A-Z]{12}}", recipientPage);
 
 app.notFound((c) => c.json({ error: "찾을 수 없습니다." }, 404));
 app.onError((err, c) => {

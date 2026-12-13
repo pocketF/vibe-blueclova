@@ -26,12 +26,14 @@ async function order(opts: { tracking?: string; shipDate?: string } = {}) {
 async function cards(n: number) {
   const b = await createBatch(env.DB, n, { staff: "s" });
   const { results } = await env.DB.prepare(`SELECT qr_token, short_code FROM cards WHERE batch_id=? ORDER BY short_code`).bind(b).all<{ qr_token: string; short_code: string }>();
-  return results.map((c) => ({ ...c, url: `https://msg.blueclova.com/c/${c.qr_token}` }));
+  return results.map((c) => ({ ...c, url: `HTTPS://MSG.BLUECLOVA.COM/${c.qr_token}` }));
 }
 
 describe("card input parsing", () => {
   it("accepts the QR URL, bare token, or sticker code", () => {
     expect(parseCardInput("https://msg.blueclova.com/c/AbCdEfGhIjKlMnOpQrStUv")).toEqual({ qrToken: "AbCdEfGhIjKlMnOpQrStUv" });
+    expect(parseCardInput("HTTPS://MSG.BLUECLOVA.COM/7NKDNMRC96PG")).toEqual({ qrToken: "7NKDNMRC96PG" });
+    expect(parseCardInput("https://msg.blueclova.com/7nkdnmrc96pg")).toEqual({ qrToken: "7NKDNMRC96PG" });
     expect(parseCardInput("AbCdEfGhIjKlMnOpQrStUv")).toEqual({ qrToken: "AbCdEfGhIjKlMnOpQrStUv" });
     expect(parseCardInput("a7k2 9qxm")).toEqual({ shortCode: "A7K2-9QXM" });
     expect(parseCardInput("https://evil.example/x")).toBeNull();
@@ -58,6 +60,7 @@ describe("Kurly Nextmile invoice (QR holds the tracking number)", () => {
     expect(looksLikeCard("611122223333")).toBe(false);
     expect(looksLikeCard("23456789")).toBe(false); // 숫자만 8자리는 송장
     expect(looksLikeCard("https://msg.blueclova.com/c/AAAAAAAAAAAAAAAAAAAAAA")).toBe(true);
+    expect(looksLikeCard("HTTPS://MSG.BLUECLOVA.COM/7NKDNMRC96PG")).toBe(true);
     expect(looksLikeCard("abcd-2345")).toBe(true);
   });
 

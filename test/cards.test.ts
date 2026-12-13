@@ -11,7 +11,7 @@ describe("QR sticker batches", () => {
     expect(lines).toHaveLength(301);
     const urls = new Set(lines.slice(1).map((l) => l.split(",")[2]));
     expect(urls.size).toBe(300);
-    for (const u of urls) expect(u).toMatch(/^https:\/\/msg\.blueclova\.com\/c\/[A-Za-z0-9_-]{22}$/);
+    for (const u of urls) expect(u).toMatch(/^HTTPS:\/\/MSG\.BLUECLOVA\.COM\/[0-9A-Z]{12}$/);
     const [b] = await listBatches(env.DB);
     expect(b).toMatchObject({ quantity: 300, unused: 300, linked: 0, void: 0, note: "테스트" });
   });
@@ -43,5 +43,14 @@ describe("QR sticker batches", () => {
   it("unknown or malformed codes", async () => {
     expect(await voidCardByShortCode(env.DB, "ZZZZ-ZZZZ", { staff: "s" })).toMatchObject({ error: "없는 카드 코드입니다." });
     expect(await voidCardByShortCode(env.DB, "abc", { staff: "s" })).toMatchObject({ ok: false });
+  });
+});
+
+describe("QR for small labels", () => {
+  it("new card address is a simple version-2 QR (25×25)", async () => {
+    const { encode } = await import("uqr");
+    const r = encode("HTTPS://MSG.BLUECLOVA.COM/7NKDNMRC96PG", { ecc: "L", boostEcc: true, border: 0 });
+    expect(r.version).toBe(2);
+    expect(r.size).toBe(25);
   });
 });
