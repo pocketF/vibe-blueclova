@@ -171,6 +171,36 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     expect((await req(`/demo/pack/${attacker.key}`, undefined, env as Env)).status).toBe(404);
   });
 
+  it("카페24 주문번호로 만든 시범 주문은 한 포장 화면(/demo/pack/cafe24)에서 처음 보는 송장에 받는 분을 골라 붙입니다", async () => {
+    const make = async (orderNo: string, name: string, addr: string) => {
+      const html = await (await post({ orderNo, phone: "010-2222-3333", recipient: name, rphone: "010-7280-1234", raddr: addr })).text();
+      expect(html).toContain("/demo/pack/cafe24");
+      const card = html.match(/id="qrLink" href="([^"]+)"/)![1]!;
+      const id = (await env.DB.prepare(`SELECT id FROM orders WHERE order_no = ?`).bind(orderNo).first<{ id: string }>())!.id;
+      return { id, card };
+    };
+    const a = await make("20261215-0000001", "김철수", "경기 용인시 수지구 죽전동 1 206동 608호");
+    const b = await make("20261215-0000002", "이영희", "서울 강남구 역삼동 10");
+    const test = await post({ phone: "010-1234-5678" }); // TEST- 시범 주문은 이 화면에 안 나옵니다.
+    expect(test.status).toBe(200);
+    expect((await req("/demo/pack/cafe24")).status).toBe(200);
+
+    const json = { "Content-Type": "application/json", Origin: BASE };
+    const api = (path: string, body: unknown) => req(`/api/demo/pack/cafe24/${path}`, { method: "POST", headers: json, body: JSON.stringify(body) });
+    const look = (await (await api("lookup", { tracking: "45800146512" })).json()) as { code: string; candidates: { id: string; recipientName: string; hint: string }[] };
+    expect(look.code).toBe("unknown_tracking");
+    const ids = look.candidates.map((x) => x.id);
+    expect(ids).toEqual(expect.arrayContaining([a.id, b.id]));
+    expect(look.candidates.every((x) => !x.recipientName.includes("시험"))).toBe(true);
+    expect(look.candidates.find((x) => x.id === b.id)).toMatchObject({ recipientName: "이*희", hint: "010-7280 · 강남구 역삼동" });
+
+    expect((await api("attach", { orderId: b.id, tracking: "45800146512" })).status).toBe(200);
+    expect((await api("link", { orderId: b.id, card: b.card })).status).toBe(200);
+    // 카드는 그 주문의 시범 화면 카드가 아니어도 시범 카드면 붙습니다(미리 뽑아 둔 스티커 시험).
+    expect((await api("attach", { orderId: a.id, tracking: "45800146513" })).status).toBe(200);
+    expect((await api("link", { orderId: a.id, card: b.card })).status).toBe(409); // 이미 쓴 카드
+  });
+
   it("실제 송장번호를 넣으면 그 번호로 만들고, 바코드 값(Codabar 앞뒤 문자 포함)으로 찾을 수 있습니다", async () => {
     const res = await post({ phone: "010-1234-5678", tracking: "953-0295-3793" });
     expect(res.status).toBe(200);
@@ -208,6 +238,20 @@ describe("시험 사이트 전용 시범 주문 /demo", () => {
     // 카페24 주문완료 화면 버튼(/demo?order=)은 번호를 미리 채워 둡니다.
     const pre = await req("/demo?order=20261214-0000099");
     expect(await pre.text()).toContain('value="20261214-0000099"');
+
+    // 카페24 주문완료 화면은 수령인 정보를 POST로 보냅니다(다른 사이트에서 와도 받고, 저장하지 않고 채우기만).
+    const pf = await req("/demo/prefill", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://pocketflower.kr" },
+      body: new URLSearchParams({ orderNo: "20261214-0000098", rname: "김철수", rphone: "010-7280-1234", raddr: "경기 용인시 수지구 죽전동 1 206동 608호" }).toString(),
+    });
+    expect(pf.status).toBe(200);
+    const pfHtml = await pf.text();
+    expect(pfHtml).toContain('value="20261214-0000098"');
+    expect(pfHtml).toContain('value="김철수"');
+    expect(pfHtml).toContain('value="010-7280-1234"');
+    // 다른 사이트에서 시범 주문 만들기(POST /demo)는 여전히 막힙니다.
+    expect((await postRaw({ orderNo: "20261214-0000098", phone: "01022223333" }, "https://pocketflower.kr")).status).toBe(403);
 
     // 같은 주문번호를 또 넣으면 알기 쉽게 알려 줍니다.
     const again = await post({ orderNo: "20261214-0000012", phone: "010-2222-3333" });

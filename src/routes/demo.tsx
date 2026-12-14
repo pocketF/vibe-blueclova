@@ -16,7 +16,7 @@ import { createOrder, normalizeTracking } from "../db/orders";
 import type { AppBindings } from "../env";
 import { createMiddleware } from "hono/factory";
 import { makePackApi } from "./pack";
-import { linkCard } from "../db/pack";
+import { CAFE24_DEMO_SCOPE, linkCard } from "../db/pack";
 import { PackPage } from "../pages/pack";
 import { qrSvg } from "../lib/qr";
 import { kstDate } from "../lib/time";
@@ -44,15 +44,33 @@ const demoOnly = createMiddleware<AppBindings>(async (c, next) => {
 });
 
 export const demoPages = new Hono<AppBindings>();
-demoPages.use("*", demoOnly, sameOriginWrites);
+demoPages.use("*", demoOnly);
+// /demo/prefill은 카페24 주문완료 화면(다른 사이트)에서 폼으로 넘어오는 "미리 채우기"라 저장하는 일이 없어 출처 검사를 하지 않습니다.
+demoPages.use("*", (c, next) => (c.req.method === "POST" && c.req.path.replace(/\/+$/, "").endsWith("/demo/prefill") ? next() : sameOriginWrites(c, next)));
 
 // 카페24 주문완료 화면의 "영상 메시지 올리기" 버튼이 ?order=<주문번호>로 엽니다. 번호를 미리 채워 둡니다.
-demoPages.get("/", (c) => c.html(<DemoFormPage cfg={loadConfig(c.env)} orderNo={(c.req.query("order") ?? "").trim().slice(0, 40)} />));
+demoPages.get("/", (c) => c.html(<DemoFormPage cfg={loadConfig(c.env)} prefill={{ orderNo: (c.req.query("order") ?? "").trim().slice(0, 40) }} />));
+
+/**
+ * 카페24 주문완료 화면의 "영상 메시지 올리기" 버튼이 주문번호와 수령인(이름·전화·주소)을 POST로 보냅니다.
+ * 개인정보가 주소창에 남지 않게 GET 대신 POST로 받고, 여기서는 아무것도 저장하지 않고 폼만 채워 보여 줍니다.
+ */
+demoPages.post("/prefill", async (c) => {
+  const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+  const str = (k: string, max: number) => (typeof form[k] === "string" ? (form[k] as string).trim().slice(0, max) : "");
+  c.header("Cache-Control", "no-store");
+  return c.html(
+    <DemoFormPage
+      cfg={loadConfig(c.env)}
+      prefill={{ orderNo: str("orderNo", 40), recipient: str("rname", 40), rphone: str("rphone", 20), raddr: str("raddr", 120) }}
+    />,
+  );
+});
 
 /** 시범 포장 화면: 관리 화면의 포장 스캔과 같은 화면, API만 /api/demo/pack */
 demoPages.get("/pack/:key", (c) => {
   const key = c.req.param("key");
-  if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  if (key !== "cafe24" && !KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
   return c.html(<PackPage staff="시범" api={`/api/demo/pack/${key}`} backHref="/demo" backLabel="시범 주문" />);
 });
 
@@ -61,6 +79,12 @@ export const demoPackApi = new Hono<AppBindings>();
 demoPackApi.use("*", demoOnly, sameOriginWrites);
 demoPackApi.use("/:key/*", async (c, next) => {
   const key = c.req.param("key");
+  if (key === "cafe24") {
+    // 카페24 실주문번호로 만든 시범 주문을 한 화면에서 모두 포장(여러 주문 중 받는 분 고르기 시험)
+    c.set("staff", { email: "demo:cafe24" });
+    c.set("packScope", CAFE24_DEMO_SCOPE);
+    return next();
+  }
   if (!KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
   const actor = await demoActor(key);
   c.set("staff", { email: actor });
@@ -115,6 +139,8 @@ demoPages.post("/", async (c) => {
   // 카페24에서 실제로 낸 주문번호로 시험하려면 직접 넣습니다. 비우면 TEST-로 시작하는 번호를 만듭니다.
   const ownOrderNo = typeof form.orderNo === "string" ? form.orderNo.trim().slice(0, 40) : "";
   const ownTracking = typeof form.tracking === "string" ? normalizeTracking(form.tracking.slice(0, 60)) : null;
+  const rphone = typeof form.rphone === "string" ? form.rphone.slice(0, 30) : "";
+  const raddr = typeof form.raddr === "string" ? form.raddr.slice(0, 200) : "";
   const now = Date.now();
 
   const quota = await reserveQuota(c.env.DB, 1, now);
@@ -133,7 +159,7 @@ demoPages.post("/", async (c) => {
     trackingNo = ownTracking ?? `9${randomDigits(10)}`;
     order = await createOrder(
       c.env.DB,
-      { orderNo, recipientName: recipient, buyerName: "시범 주문", buyerPhone: phone, shipDate: kstDate(now), trackingNo },
+      { orderNo, recipientName: recipient, buyerName: "시범 주문", buyerPhone: phone, shipDate: kstDate(now), trackingNo, recipientPhone: rphone, recipientAddress: raddr },
       { staff: actor, dataKey: c.env.DATA_KEY, now },
     );
     if (order.ok) break;
@@ -183,7 +209,8 @@ demoPages.get("/r/:key", async (c) => {
   const base = c.env.PUBLIC_BASE_URL.replace(/\/+$/, "");
   const qrUrl = cardUrl(base, card.qr_token);
   const startUrl = `${base}/start?order=${encodeURIComponent(row.order_no)}`;
-  const packUrl = `${base}/demo/pack/${key}`;
+  // 카페24 실주문번호로 만든 시범 주문은 한 포장 화면(/demo/pack/cafe24)에서 함께 고릅니다.
+  const packUrl = row.order_no.startsWith("TEST-") ? `${base}/demo/pack/${key}` : `${base}/demo/pack/cafe24`;
   const t = row.tracking_no;
   const generated = (card.note ?? "").endsWith(GENERATED_MARK);
   const trackingShown = /^\d{11}$/.test(t) ? `${t.slice(0, 3)}-${t.slice(3, 7)}-${t.slice(7)}` : t;

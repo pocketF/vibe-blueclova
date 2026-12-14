@@ -190,4 +190,53 @@ describe("pack HTTP", () => {
     expect(list).toMatchObject({ total: 1, linked: 1, orders: [{ id, cardCode: c!.short_code }] });
     expect((await post("/api/admin/pack/lookup", { tracking: "123123123123" })).status).toBe(404);
   });
+
+  it("처음 보는 송장: 후보 주문을 돌려주고, 받는 분을 고르면 송장번호를 붙인 뒤 카드까지 연결됩니다", async () => {
+    // 포장 시점엔 카페24에 송장번호가 없어 주문에 송장이 없습니다.
+    const made = await createOrder(
+      env.DB,
+      { orderNo: `P-${++seq}`, recipientName: "김철수", buyerPhone: "01012345678", recipientPhone: "010-7280-1111", recipientAddress: "경기 용인시 수지구 죽전동 1003-8 206동 608호" },
+      { staff: "s", dataKey: env.DATA_KEY },
+    );
+    if (!made.ok) throw new Error(made.error);
+    const id = made.orderId;
+    const look = await post("/api/admin/pack/lookup", { tracking: "458-0014-6512" });
+    expect(look.status).toBe(404);
+    const body = await look.json<any>();
+    expect(body.code).toBe("unknown_tracking");
+    expect(body.candidates.map((x: any) => x.id)).toContain(id);
+    // 송장처럼 가린 이름과 단서(전화 가운데·동네)를 보여 줍니다. 전화 뒷자리·상세 주소는 내보내지 않습니다.
+    const mine = body.candidates.find((x: any) => x.id === id);
+    expect(mine).toMatchObject({ recipientName: "김*수", hint: "010-7280 · 수지구 죽전동 206동" });
+    expect(JSON.stringify(body)).not.toContain("1111");
+    expect(JSON.stringify(body)).not.toContain("608호");
+
+    const att = await post("/api/admin/pack/attach", { orderId: id, tracking: "A45800146512A" });
+    expect(att.status).toBe(200);
+    expect((await att.json<any>()).order).toMatchObject({ id, trackingLast4: "6512", cardCode: null });
+    // 이제 같은 송장을 찍으면 바로 그 주문이 나옵니다.
+    expect((await (await post("/api/admin/pack/lookup", { tracking: "45800146512" })).json<any>()).order.id).toBe(id);
+
+    // 같은 송장을 다른 주문에 붙이려 하면 막습니다.
+    const id2 = await order();
+    const dup = await post("/api/admin/pack/attach", { orderId: id2, tracking: "45800146512" });
+    expect(dup.status).toBe(409);
+    expect((await dup.json<any>()).code).toBe("in_use");
+
+    // 다른 기기가 그 사이 이 주문에 다른 송장을 붙였으면, 앞서 찍은 송장으로는 카드를 연결하지 않습니다.
+    expect((await post("/api/admin/pack/attach", { orderId: id, tracking: "45800146599" })).status).toBe(200);
+    const [stale] = await cards(1);
+    const staleLink = await post("/api/admin/pack/link", { orderId: id, card: stale!.url, tracking: "45800146512" });
+    expect(staleLink.status).toBe(409);
+    expect((await staleLink.json<any>()).code).toBe("tracking_changed");
+
+    // 카드까지 연결된(출고된) 주문은 후보에서 빠지고, 송장을 바꿀 수 없습니다.
+    const [c] = await cards(1);
+    expect((await post("/api/admin/pack/link", { orderId: id, card: c!.url, tracking: "458-0014-6599" })).status).toBe(200);
+    const again = await (await post("/api/admin/pack/lookup", { tracking: "999900001111" })).json<any>();
+    expect((again.candidates ?? []).map((x: any) => x.id)).not.toContain(id);
+    const late = await post("/api/admin/pack/attach", { orderId: id, tracking: "999900001111" });
+    expect(late.status).toBe(409);
+    expect((await late.json<any>()).code).toBe("done");
+  });
 });

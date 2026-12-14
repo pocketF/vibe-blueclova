@@ -70,7 +70,15 @@ function Shell(props: { cfg: ServiceConfig; children: unknown }) {
   );
 }
 
-export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchError?: string; orderNo?: string }) {
+export interface DemoPrefill {
+  orderNo?: string;
+  recipient?: string;
+  rphone?: string;
+  raddr?: string;
+}
+
+export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchError?: string; prefill?: DemoPrefill }) {
+  const pf = props.prefill ?? {};
   return (
     <Shell cfg={props.cfg}>
       <h1>시범 주문 만들기</h1>
@@ -86,7 +94,7 @@ export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchE
         <label class="f" for="orderNo">
           카페24 주문번호 (선택)
         </label>
-        <input type="text" id="orderNo" name="orderNo" maxlength={40} placeholder="예: 20261214-0000012" autocomplete="off" value={props.orderNo || undefined} />
+        <input type="text" id="orderNo" name="orderNo" maxlength={40} placeholder="예: 20261214-0000012" autocomplete="off" value={pf.orderNo || undefined} />
         <p class="muted">카페24에서 실제로 주문해 봤다면 그 주문번호와 주문할 때 쓴 휴대폰 번호를 넣으세요. 비우면 시험용 주문번호를 만들어요.</p>
         <label class="f" for="phone">
           주문자 휴대폰 번호 (보내는 분 역할)
@@ -95,7 +103,16 @@ export function DemoFormPage(props: { cfg: ServiceConfig; error?: string; batchE
         <label class="f" for="recipient">
           받는 분 이름 (선택)
         </label>
-        <input type="text" id="recipient" name="recipient" maxlength={40} placeholder="시험 받는 분" />
+        <input type="text" id="recipient" name="recipient" maxlength={40} placeholder="시험 받는 분" value={pf.recipient || undefined} />
+        <label class="f" for="rphone">
+          받는 분 휴대폰 (선택)
+        </label>
+        <input type="tel" id="rphone" name="rphone" maxlength={20} inputmode="numeric" placeholder="010-0000-0000" value={pf.rphone || undefined} />
+        <label class="f" for="raddr">
+          받는 분 주소 (선택)
+        </label>
+        <input type="text" id="raddr" name="raddr" maxlength={120} placeholder="예: 경기 용인시 수지구 죽전동 1003-8 OO아파트 206동 608호" value={pf.raddr || undefined} />
+        <p class="muted">포장 화면에서 송장과 맞춰 볼 수 있게 송장처럼 가린 모양(가운데 번호, 동네·아파트 동)만 보여 줘요.</p>
         <label class="f" for="tracking">
           송장번호 (선택)
         </label>

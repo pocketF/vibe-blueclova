@@ -13,6 +13,9 @@ export interface NewOrder {
   buyerPhone: string;
   shipDate?: string | null;
   trackingNo?: string | null;
+  /** 송장과 맞추는 단서용. 가린 모양(recipient_hint)만 저장합니다. */
+  recipientPhone?: string | null;
+  recipientAddress?: string | null;
 }
 
 export type CreateResult =
@@ -20,6 +23,7 @@ export type CreateResult =
   | { ok: false; orderNo: string; error: string };
 
 import { normalizeTracking } from "../lib/scan";
+import { recipientHint } from "../lib/invoice";
 export { normalizeTracking };
 
 export function validateOrder(input: NewOrder): { value?: Required<NewOrder>; error?: string } {
@@ -70,10 +74,21 @@ export async function createOrder(
     await db.batch([
       db
         .prepare(
-          `INSERT INTO orders (id, order_no, buyer_name, buyer_phone_enc, recipient_name, tracking_no, ship_date, created_at, created_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO orders (id, order_no, buyer_name, buyer_phone_enc, recipient_name, tracking_no, ship_date, created_at, created_by, recipient_hint)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(orderId, value.orderNo, value.buyerName, phoneEnc, value.recipientName, value.trackingNo, value.shipDate ?? kstDate(now), now, ctx.staff),
+        .bind(
+          orderId,
+          value.orderNo,
+          value.buyerName,
+          phoneEnc,
+          value.recipientName,
+          value.trackingNo,
+          value.shipDate ?? kstDate(now),
+          now,
+          ctx.staff,
+          recipientHint(input.recipientPhone, input.recipientAddress),
+        ),
       db
         .prepare(
           `INSERT INTO messages (id, order_id, upload_token_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
@@ -154,6 +169,8 @@ const ORDER_COLUMNS = {
   buyerPhone: ["주문자휴대전화", "주문자휴대폰", "주문자휴대폰번호", "주문자연락처", "주문자전화번호", "구매자휴대폰", "휴대폰", "phone"],
   shipDate: ["출고일", "배송일", "배송희망일", "희망배송일", "ship_date"],
   trackingNo: ["송장번호", "운송장번호", "tracking"],
+  recipientPhone: ["수령인휴대전화", "수령인휴대폰", "수령인휴대폰번호", "수령인연락처", "수령인전화번호", "받는분휴대폰", "받는분연락처"],
+  recipientAddress: ["수령인주소", "수령인주소(전체)", "배송지주소", "받는분주소", "주소"],
   product: ["상품명", "주문상품명", "상품명(한국어 쇼핑몰)", "product"],
 };
 
@@ -209,6 +226,8 @@ export async function importOrders(
         buyerPhone: get(g.cells, "buyerPhone"),
         shipDate: get(g.cells, "shipDate"),
         trackingNo: get(g.cells, "trackingNo"),
+        recipientPhone: get(g.cells, "recipientPhone"),
+        recipientAddress: get(g.cells, "recipientAddress"),
       },
       ctx,
     );
