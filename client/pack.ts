@@ -138,14 +138,15 @@ async function attach(tracking: string, x: Candidate) {
     beep(false);
     prompt("err", d.error ?? "송장을 붙이지 못했어요", "다시 찍어 주세요.");
     unknown = null;
-    await loadList();
+    void loadList();
     return;
   }
+  // 응답을 받은 그 자리에서 바로 고릅니다(목록 새로고침을 기다리지 않음). 기다리는 사이 다음 송장을 찍으면
+  // 새로고침이 끝난 뒤 이 주문을 다시 골라 다음 박스의 카드가 여기에 붙을 수 있기 때문입니다.
   unknown = null;
   lastTracking = tracking;
-  await loadList();
-  const found = d.order;
-  selectOrder(orders.find((o) => o.id === found.id) ?? found);
+  selectOrder(d.order);
+  void loadList();
 }
 
 function renderList() {
