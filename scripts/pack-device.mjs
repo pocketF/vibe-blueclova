@@ -10,7 +10,7 @@
  * --env 생략 = 실제 서비스(prod). 링크 코드는 화면에만 나오고, D1에는 해시만 저장됩니다.
  */
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID, webcrypto } from "node:crypto";
 
 const args = process.argv.slice(2);
 const envIdx = args.indexOf("--env");
@@ -32,7 +32,8 @@ function d1(sql) {
 
 if (cmd === "new") {
   const name = (arg ?? "회사폰").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 30) || "회사폰";
-  const code = randomBytes(16).toString("base64url");
+  // 저장소 규칙: 토큰·코드는 getRandomValues로만 만듭니다(src/lib/random.ts와 같은 128비트 base64url).
+  const code = Buffer.from(webcrypto.getRandomValues(new Uint8Array(16))).toString("base64url");
   const now = Date.now();
   d1(
     `INSERT INTO pack_devices (id, name, join_hash, join_expires_at, created_by, created_at) VALUES (${q(randomUUID())}, ${q(name)}, ${q(sha(code))}, ${now + 7 * 864e5}, 'script', ${now})`,
