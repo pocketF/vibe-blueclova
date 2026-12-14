@@ -231,12 +231,13 @@ async function onTracking(value: string) {
   // 새 송장을 찍은 순간 이전 선택은 무효: 조회가 실패(네트워크 등)해도 이전 주문에 카드가 붙지 않게.
   order = null;
   replaceFor = null;
+  // 이전 송장의 후보 줄(그 송장번호로 붙이는 버튼)을 먼저 지웁니다. 조회가 실패해도 남아 있으면 다른 송장이 붙을 수 있어요.
+  unknown = null;
   show("replace", false);
   renderList();
   pending = true;
   let res: Response;
   let d: { error?: string; code?: string; order?: Order; candidates?: Candidate[] };
-  unknown = null;
   try {
     res = await fetch(`${API}/lookup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tracking: value }) });
     d = await res.json();
