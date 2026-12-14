@@ -15,7 +15,7 @@
     "deploy:prod": "wrangler deploy --env=\"\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p client",
     "test": "vitest run",
-    "build": "esbuild client/upload.ts client/view.ts client/pack.ts --bundle --minify --target=es2020,safari15 --outdir=public/assets && cp node_modules/zxing-wasm/dist/reader/zxing_reader.wasm client/static/pack.webmanifest public/assets/",
+    "build": "esbuild client/upload.ts client/view.ts client/pack.ts --bundle --minify --target=es2020,safari15 --outdir=public/assets && cp node_modules/zxing-wasm/dist/reader/zxing_reader.wasm client/static/pack.webmanifest client/static/pack-180.png client/static/pack-192.png client/static/pack-512.png public/assets/",
     "pretest": "npm run build"
   },
   "dependencies": {
