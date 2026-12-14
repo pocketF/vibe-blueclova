@@ -25,7 +25,7 @@ h2{font-size:14px;color:#6b7684;margin:16px 14px 4px;font-weight:600}
 `;
 
 /** api·backHref: 시험 사이트의 /demo/pack은 로그인 없는 시범용 API를 씁니다. */
-export function PackPage(props: { staff: string; api?: string; backHref?: string; backLabel?: string }) {
+export function PackPage(props: { staff: string; api?: string; backHref?: string; backLabel?: string; manifest?: string }) {
   return (
     <html lang="ko">
       <head>
@@ -34,7 +34,11 @@ export function PackPage(props: { staff: string; api?: string; backHref?: string
         <meta name="robots" content="noindex, nofollow" />
         <meta name="theme-color" content="#ffffff" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
-        <link rel="manifest" href="/assets/pack.webmanifest" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-title" content="포장 스캔" />
+        <link rel="apple-touch-icon" href="/assets/pack-180.png" />
+        <link rel="icon" href="/assets/pack-192.png" />
+        <link rel="manifest" href={props.manifest ?? "/assets/pack.webmanifest"} />
         <title>포장 스캔 · 영상카드</title>
         <style dangerouslySetInnerHTML={{ __html: css }} />
       </head>

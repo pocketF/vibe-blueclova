@@ -403,3 +403,27 @@ describe("QR 스티커 여러 장 출력 시험 /demo/batch", () => {
     expect(off.status).toBe(404);
   });
 });
+
+describe("회사폰 포장 앱 (홈 화면에 추가)", () => {
+  it("/pack은 시험 사이트에선 카페24 포장 화면, 실제 서비스에선 관리 포장 화면으로 갑니다", async () => {
+    const on = await req("/pack");
+    expect(on.status).toBe(302);
+    expect(on.headers.get("Location")).toBe("/demo/pack/cafe24");
+    const off = await req("/pack", undefined, { ...env, DEMO_ORDERS: "" } as Env);
+    expect(off.headers.get("Location")).toBe("/admin/pack");
+  });
+
+  it("포장 화면은 자기 주소로 열리는 앱 설명 파일을 씁니다", async () => {
+    const page = await (await req("/demo/pack/cafe24")).text();
+    expect(page).toContain('href="/demo/pack/cafe24/app.webmanifest"');
+    expect(page).toContain("apple-touch-icon");
+    const res = await req("/demo/pack/cafe24/app.webmanifest");
+    expect(res.status).toBe(200);
+    const m = (await res.json()) as { start_url: string; display: string; icons: unknown[] };
+    expect(m.start_url).toBe("/demo/pack/cafe24");
+    expect(m.display).toBe("standalone");
+    expect(m.icons.length).toBe(2);
+    expect((await req("/demo/pack/nope!/app.webmanifest")).status).toBe(404);
+    expect((await req("/demo/pack/cafe24/app.webmanifest", undefined, { ...env, DEMO_ORDERS: "" } as Env)).status).toBe(404);
+  });
+});
