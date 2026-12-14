@@ -44,7 +44,7 @@ export function PackPage(props: { staff: string; api?: string; backHref?: string
       </head>
       <body>
         <header>
-          <a href={props.backHref ?? "/admin/orders"}>← {props.backLabel ?? "관리"}</a>
+          {props.backHref === "" ? <span></span> : <a href={props.backHref ?? "/admin/orders"}>← {props.backLabel ?? "관리"}</a>}
           <strong>포장 스캔</strong>
           <span class="count">
             <small id="date"></small>
