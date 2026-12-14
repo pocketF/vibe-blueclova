@@ -12,6 +12,7 @@ export interface PackRow {
   id: string;
   order_no: string;
   recipient_name: string;
+  recipient_hint: string | null;
   tracking_no: string | null;
   ship_date: string | null;
   card_code: string | null;
@@ -19,18 +20,29 @@ export interface PackRow {
   has_media: number;
 }
 
+/**
+ * 시험 사이트의 포장 범위. 참가자 하나(created_by)이거나, CAFE24_DEMO_SCOPE면 카페24 실주문번호로 만든 시범 주문 전체
+ * (여러 주문을 한 포장 화면에서 고르는 시험용). 관리 화면은 범위 없음.
+ */
+export const CAFE24_DEMO_SCOPE = "demo-cafe24";
+export function orderScope(alias: string, createdBy?: string): { sql: string; binds: string[] } {
+  if (!createdBy) return { sql: "", binds: [] };
+  if (createdBy === CAFE24_DEMO_SCOPE) return { sql: ` AND ${alias}created_by LIKE 'demo:%' AND ${alias}order_no NOT LIKE 'TEST-%'`, binds: [] };
+  return { sql: ` AND ${alias}created_by = ?`, binds: [createdBy] };
+}
+
 /** createdBy: 시험 사이트의 시범 포장 화면은 시범 주문만 봅니다. */
 export async function packList(db: D1Database, shipDate: string, opts: { createdBy?: string } = {}): Promise<PackRow[]> {
   const { results } = await db
     .prepare(
-      `SELECT o.id, o.order_no, o.recipient_name, o.tracking_no, o.ship_date, c.short_code AS card_code,
+      `SELECT o.id, o.order_no, o.recipient_name, o.recipient_hint, o.tracking_no, o.ship_date, c.short_code AS card_code,
               m.status AS message_status, (m.current_media_id IS NOT NULL) AS has_media
        FROM orders o JOIN messages m ON m.order_id = o.id
        LEFT JOIN cards c ON c.order_id = o.id AND c.status = 'linked'
-       WHERE o.ship_date = ?${opts.createdBy ? " AND o.created_by = ?" : ""}
+       WHERE o.ship_date = ?${orderScope("o.", opts.createdBy).sql}
        ORDER BY (c.id IS NOT NULL), o.recipient_name`,
     )
-    .bind(...(opts.createdBy ? [shipDate, opts.createdBy] : [shipDate]))
+    .bind(shipDate, ...orderScope("o.", opts.createdBy).binds)
     .all<PackRow>();
   return results;
 }
@@ -43,16 +55,85 @@ export async function lookupTracking(db: D1Database, raw: string, opts: { create
   if (!tracking || !/^[A-Za-z0-9]{6,30}$/.test(tracking)) return { ok: false, code: "bad_input", error: "송장번호를 읽지 못했어요. 다시 찍어 주세요." };
   const order = await db
     .prepare(
-      `SELECT o.id, o.order_no, o.recipient_name, o.tracking_no, o.ship_date, c.short_code AS card_code,
+      `SELECT o.id, o.order_no, o.recipient_name, o.recipient_hint, o.tracking_no, o.ship_date, c.short_code AS card_code,
               m.status AS message_status, (m.current_media_id IS NOT NULL) AS has_media
        FROM orders o JOIN messages m ON m.order_id = o.id
        LEFT JOIN cards c ON c.order_id = o.id AND c.status = 'linked'
-       WHERE o.tracking_no = ?${opts.createdBy ? " AND o.created_by = ?" : ""}`,
+       WHERE o.tracking_no = ?${orderScope("o.", opts.createdBy).sql}`,
     )
-    .bind(...(opts.createdBy ? [tracking, opts.createdBy] : [tracking]))
+    .bind(tracking, ...orderScope("o.", opts.createdBy).binds)
     .first<PackRow>();
   if (!order) return { ok: false, code: "not_video", error: "영상카드 대상이 아닌 송장이에요. 카드를 넣지 마세요." };
   return { ok: true, order };
+}
+
+export interface Candidate {
+  id: string;
+  order_no: string;
+  recipient_name: string;
+  recipient_hint: string | null;
+  tracking_no: string | null;
+  has_media: number;
+}
+
+/** 처음 보는 송장을 붙일 수 있는 주문: 아직 카드가 없고 출고 전인 최근 영상카드 주문(올린 주문 먼저). */
+export async function attachCandidates(db: D1Database, opts: { createdBy?: string; now?: number } = {}): Promise<Candidate[]> {
+  const since = (opts.now ?? Date.now()) - 30 * 86_400_000;
+  const { results } = await db
+    .prepare(
+      `SELECT o.id, o.order_no, o.recipient_name, o.recipient_hint, o.tracking_no, (m.current_media_id IS NOT NULL) AS has_media
+       FROM orders o JOIN messages m ON m.order_id = o.id
+       WHERE o.shipped_at IS NULL AND o.created_at >= ?
+         AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.order_id = o.id AND c.status = 'linked')${orderScope("o.", opts.createdBy).sql}
+       ORDER BY has_media DESC, o.created_at DESC LIMIT 20`,
+    )
+    .bind(since, ...orderScope("o.", opts.createdBy).binds)
+    .all<Candidate>();
+  return results;
+}
+
+export type AttachResult = { ok: true; order: PackRow } | { ok: false; code: "bad_input" | "unknown_order" | "in_use" | "done"; error: string };
+
+/**
+ * 포장 중 찍은 송장번호를 고른 주문에 붙입니다. 이 가게는 출고를 다 끝낸 뒤에야 카페24에 송장번호를 넣으므로,
+ * 포장 시점에는 송장번호를 모릅니다. 처음 보는 송장이면 직원이 받는 분 이름을 눌러 여기서 연결합니다.
+ */
+export async function attachTracking(
+  db: D1Database,
+  input: { orderId: string; tracking: string },
+  ctx: { staff: string; createdBy?: string; today: string; now?: number },
+): Promise<AttachResult> {
+  const now = ctx.now ?? Date.now();
+  const tracking = normalizeTracking(input.tracking);
+  if (!tracking || !/^[A-Za-z0-9]{6,30}$/.test(tracking)) return { ok: false, code: "bad_input", error: "송장번호를 읽지 못했어요. 다시 찍어 주세요." };
+  const other = await db.prepare(`SELECT id FROM orders WHERE tracking_no = ?`).bind(tracking).first<{ id: string }>();
+  if (other && other.id !== input.orderId) return { ok: false, code: "in_use", error: "이 송장은 이미 다른 주문에 연결돼 있어요." };
+  const upd = await db
+    .prepare(
+      `UPDATE orders SET tracking_no = ?, ship_date = ?
+       WHERE id = ? AND shipped_at IS NULL${orderScope("", ctx.createdBy).sql}
+         AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.order_id = orders.id AND c.status = 'linked')`,
+    )
+    .bind(tracking, ctx.today, input.orderId, ...orderScope("", ctx.createdBy).binds)
+    .run()
+    .catch((e: unknown) => {
+      if (e instanceof Error && /UNIQUE/i.test(e.message)) return null;
+      throw e;
+    });
+  if (upd === null) return { ok: false, code: "in_use", error: "이 송장은 이미 다른 주문에 연결돼 있어요." };
+  if (!upd.meta.changes) {
+    const exists = await db
+      .prepare(`SELECT 1 FROM orders WHERE id = ?${orderScope("", ctx.createdBy).sql}`)
+      .bind(input.orderId, ...orderScope("", ctx.createdBy).binds)
+      .first();
+    return exists
+      ? { ok: false, code: "done", error: "이미 카드가 연결된 주문이에요. 목록을 새로고침해 주세요." }
+      : { ok: false, code: "unknown_order", error: "주문을 찾지 못했어요. 목록에서 다시 골라 주세요." };
+  }
+  await eventStatement(db, { type: "order.tracking_attached", actor: ctx.staff, orderId: input.orderId, detail: { tracking } }, now).run();
+  const r = await lookupTracking(db, tracking, { createdBy: ctx.createdBy });
+  if (!r.ok) return { ok: false, code: "unknown_order", error: "주문을 찾지 못했어요. 목록에서 다시 골라 주세요." };
+  return { ok: true, order: r.order };
 }
 
 /** QR 주소(…/c/토큰), 토큰, 스티커 8자리 코드 중 무엇이든 받아 카드를 찾습니다. */

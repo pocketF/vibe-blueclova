@@ -104,3 +104,22 @@ describe("retention", () => {
     expect(computeNoticeAt(shipped + 30 * DAY, cfg)).toBe(shipped + 27 * DAY);
   });
 });
+
+import { maskName, recipientHint, shortAddress } from "../src/lib/invoice";
+
+describe("송장 모양 받는 분 단서", () => {
+  it("이름 가운데를 송장처럼 가립니다", () => {
+    expect(maskName("김철수")).toBe("김*수");
+    expect(maskName("김철")).toBe("김*");
+    expect(maskName("남궁민수")).toBe("남**수");
+    expect(maskName("A")).toBe("A");
+  });
+  it("주소는 구·동·아파트 동만, 전화는 가운데까지만 남깁니다", () => {
+    expect(shortAddress("경기 용인시 수지구 죽전동 1003-8 현암마을동성2차아파트 206동 608호")).toBe("수지구 죽전동 206동");
+    expect(shortAddress("서울특별시 강남구 테헤란로 123 (역삼동)")).toBe("강남구 역삼동");
+    expect(shortAddress("경기도 화성시 동탄대로 100")).toBe("화성시 동탄대로");
+    expect(recipientHint("010-7280-1234", "경기 용인시 수지구 죽전동 1003-8 206동 608호")).toBe("010-7280 · 수지구 죽전동 206동");
+    expect(recipientHint("", "")).toBeNull();
+    expect(recipientHint("01012345678", null)).toBe("010-1234");
+  });
+});

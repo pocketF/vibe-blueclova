@@ -15,7 +15,8 @@ prepareZXingModule({
 
 interface Order {
   id: string;
-  recipientName: string;
+  recipientName: string; // 송장처럼 가운데를 가린 이름(김*수)
+  hint: string | null; // 송장과 맞추는 단서: "010-7280 · 수지구 죽전동 206동"
   trackingLast4: string | null;
   cardCode: string | null;
   uploaded: boolean;
@@ -32,6 +33,16 @@ let busy = false;
 let pending = false; // 송장 조회·연결 요청 중에는 주문·카드 선택을 바꿀 수 없습니다.
 let resetTimer: number | undefined;
 let lastTracking: string | null = null; // 지금 고른 주문을 찾을 때 찍은 송장 값
+// 처음 보는 송장을 찍었을 때: 그 송장 값과, 붙일 수 있는 주문 후보(받는 분 이름을 눌러 고릅니다)
+interface Candidate {
+  id: string;
+  recipientName: string;
+  hint: string | null;
+  orderTail: string;
+  trackingLast4: string | null;
+  uploaded: boolean;
+}
+let unknown: { tracking: string; candidates: Candidate[] } | null = null;
 // 방금 연결을 끝낸 송장·카드 값. 카메라 앞에 그대로 있어 다시 읽혀도 잠시 무시합니다(같은 경고가 반복되지 않게).
 let recent: { values: string[]; until: number } = { values: [], until: 0 };
 
@@ -73,13 +84,72 @@ function idle() {
   order = null;
   card = null;
   replaceFor = null;
+  unknown = null;
   show("cancel", false);
   show("replace", false);
   prompt("", "① 송장 바코드를 카메라에 비추세요", "또는 아래 목록에서 받는 분 이름을 누르세요");
   renderList();
 }
 
+/** 처음 보는 송장: 후보 주문을 받는 분 이름으로 보여 주고, 누르면 그 주문에 송장번호를 붙입니다. */
+function renderCandidates(u: { tracking: string; candidates: Candidate[] }) {
+  const ul = $("list");
+  ul.textContent = "";
+  $("listTitle").textContent = "이 송장의 받는 분을 누르세요";
+  for (const x of u.candidates) {
+    const li = document.createElement("li");
+    li.classList.add("pick");
+    const left = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name";
+    name.textContent = x.recipientName;
+    const tr = document.createElement("div");
+    tr.className = "tr";
+    tr.textContent = [x.hint, `주문 ····${x.orderTail}`].filter(Boolean).join(" · ");
+    left.append(name, tr);
+    const st = document.createElement("div");
+    st.className = "st";
+    st.textContent = "이 주문";
+    if (!x.uploaded) {
+      const up = document.createElement("div");
+      up.className = "up";
+      up.textContent = "영상 아직";
+      st.append(up);
+    }
+    li.append(left, st);
+    li.addEventListener("click", () => void attach(u.tracking, x).catch(offline));
+    ul.append(li);
+  }
+}
+
+async function attach(tracking: string, x: Candidate) {
+  if (pending) return;
+  pending = true;
+  prompt("", "송장을 붙이는 중…", x.recipientName);
+  let res: Response;
+  let d: { ok?: boolean; error?: string; order?: Order };
+  try {
+    res = await fetch(`${API}/attach`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId: x.id, tracking }) });
+    d = await res.json();
+  } finally {
+    pending = false;
+  }
+  if (!res.ok || !d.order) {
+    beep(false);
+    prompt("err", d.error ?? "송장을 붙이지 못했어요", "다시 찍어 주세요.");
+    unknown = null;
+    await loadList();
+    return;
+  }
+  unknown = null;
+  lastTracking = tracking;
+  await loadList();
+  const found = d.order;
+  selectOrder(orders.find((o) => o.id === found.id) ?? found);
+}
+
 function renderList() {
+  if (unknown) return renderCandidates(unknown);
   const ul = $("list");
   ul.textContent = "";
   for (const o of orders) {
@@ -92,7 +162,7 @@ function renderList() {
     name.textContent = o.recipientName;
     const tr = document.createElement("div");
     tr.className = "tr";
-    tr.textContent = o.trackingLast4 ? `송장 ····${o.trackingLast4}` : "송장 없음";
+    tr.textContent = [o.hint, o.trackingLast4 ? `송장 ····${o.trackingLast4}` : "송장 아직"].filter(Boolean).join(" · ");
     left.append(name, tr);
     const st = document.createElement("div");
     st.className = "st";
@@ -164,12 +234,23 @@ async function onTracking(value: string) {
   renderList();
   pending = true;
   let res: Response;
-  let d: { error?: string; order?: Order };
+  let d: { error?: string; code?: string; order?: Order; candidates?: Candidate[] };
+  unknown = null;
   try {
     res = await fetch(`${API}/lookup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tracking: value }) });
     d = await res.json();
   } finally {
     pending = false; // 조회 중에는 목록 선택·취소가 막혀 있어 응답이 다른 선택을 덮어쓰지 않습니다.
+  }
+  if (d.code === "unknown_tracking" && d.candidates?.length) {
+    // 포장 때는 아직 카페24에 송장번호가 없으므로, 처음 보는 송장은 받는 분 이름을 눌러 붙입니다.
+    lastTracking = null;
+    unknown = { tracking: value, candidates: d.candidates };
+    beep(true);
+    show("cancel", true);
+    prompt("warn", "처음 보는 송장이에요", "아래에서 이 박스의 받는 분 이름을 누르세요");
+    renderList();
+    return;
   }
   if (!res.ok || !d.order) {
     lastTracking = null;

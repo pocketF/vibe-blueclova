@@ -16,9 +16,9 @@ button.primary{background:#3182f6;color:#fff}button.danger{background:#f04452;co
 .hidden{display:none!important}
 ul{list-style:none;margin:6px 12px 40px;padding:0}
 li{display:flex;align-items:center;gap:10px;padding:13px 12px;border-radius:16px;background:#fff;border:1px solid #f2f4f6;box-shadow:0 2px 12px rgba(0,0,0,.05);margin-bottom:8px}
-li.missing{border-color:#ffd4d8;background:#fff0f1}li.sel{outline:3px solid #3182f6}
-li .name{font-weight:800;font-size:17px}li .tr{color:#8b95a1;font-family:ui-monospace,Menlo,monospace;font-size:14px}
-li .st{margin-left:auto;text-align:right;font-size:13px;color:#4e5968}li .st b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:14px;color:#03b26c}
+li.missing{border-color:#ffd4d8;background:#fff0f1}li.pick{border:2px solid #3182f6;background:#e8f3ff}li.sel{outline:3px solid #3182f6}
+li .name{font-weight:800;font-size:17px}li .tr{color:#6b7684;font-size:14px;margin-top:2px}
+li .st{margin-left:auto;text-align:right;font-size:13px;color:#4e5968;white-space:nowrap}li .st b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:14px;color:#03b26c}
 li .up{font-size:11px;color:#f08c00}
 h2{font-size:14px;color:#6b7684;margin:16px 14px 4px;font-weight:600}
 .manual{margin:0 12px;display:flex;gap:8px}.manual input{flex:2;font-size:18px;padding:12px;border-radius:12px;border:1px solid #e5e8eb;background:#f9fafb;color:#191f28;text-transform:uppercase}
