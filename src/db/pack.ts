@@ -76,7 +76,7 @@ export interface Candidate {
   has_media: number;
 }
 
-/** 처음 보는 송장을 붙일 수 있는 주문: 아직 카드가 없고 출고 전인 최근 영상카드 주문(올린 주문 먼저). */
+/** 처음 보는 송장을 붙일 수 있는 주문: 아직 카드가 없고 출고 전인 최근 30일 영상카드 주문 전부(올린 주문 먼저). 하루 영상 주문은 많아야 수십 건이라 넉넉한 상한(300)만 둡니다. */
 export async function attachCandidates(db: D1Database, opts: { createdBy?: string; now?: number } = {}): Promise<Candidate[]> {
   const since = (opts.now ?? Date.now()) - 30 * 86_400_000;
   const { results } = await db
@@ -85,7 +85,7 @@ export async function attachCandidates(db: D1Database, opts: { createdBy?: strin
        FROM orders o JOIN messages m ON m.order_id = o.id
        WHERE o.shipped_at IS NULL AND o.created_at >= ?
          AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.order_id = o.id AND c.status = 'linked')${orderScope("o.", opts.createdBy).sql}
-       ORDER BY has_media DESC, o.created_at DESC LIMIT 20`,
+       ORDER BY has_media DESC, o.created_at DESC LIMIT 300`,
     )
     .bind(since, ...orderScope("o.", opts.createdBy).binds)
     .all<Candidate>();
