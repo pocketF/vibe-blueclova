@@ -157,6 +157,7 @@ export type LinkError =
   | "already_linked" // 이 주문에 이미 다른 카드가 있음 (교체하려면 replace)
   | "same_card" // 이미 이 주문에 연결된 그 카드
   | "unknown_order"
+  | "tracking_changed" // 송장을 찍고 고른 뒤, 다른 기기가 이 주문에 다른 송장을 붙였음
   | "conflict";
 
 export type LinkResult = { ok: true; cardCode: string; replaced: string | null } | { ok: false; code: LinkError; error: string; cardCode?: string };
@@ -169,12 +170,14 @@ const MSG: Record<LinkError, string> = {
   already_linked: "이 주문에는 이미 카드가 연결돼 있어요.",
   same_card: "이미 이 주문에 연결된 카드예요.",
   unknown_order: "주문을 찾지 못했어요. 목록에서 다시 골라 주세요.",
+  tracking_changed: "다른 기기에서 이 주문에 다른 송장을 붙였어요. 송장을 다시 찍어 주세요.",
   conflict: "다른 기기에서 같은 카드를 방금 썼어요. 다른 카드를 쓰세요.",
 };
 
 export async function linkCard(
   db: D1Database,
-  input: { orderId: string; card: string; replace?: boolean },
+  /** tracking: 송장을 찍어 이 주문을 골랐다면 그 송장 값. 그 사이 주문의 송장이 바뀌었으면 연결하지 않습니다. */
+  input: { orderId: string; card: string; replace?: boolean; tracking?: string | null },
   ctx: { staff: string; cfg: ServiceConfig; now?: number },
 ): Promise<LinkResult> {
   const now = ctx.now ?? Date.now();
@@ -189,14 +192,17 @@ export async function linkCard(
 
   const order = await db
     .prepare(
-      `SELECT o.id, o.shipped_at, m.id AS message_id, m.first_viewed_at, c.id AS live_card_id, c.short_code AS live_code
+      `SELECT o.id, o.shipped_at, o.tracking_no, m.id AS message_id, m.first_viewed_at, c.id AS live_card_id, c.short_code AS live_code
        FROM orders o JOIN messages m ON m.order_id = o.id
        LEFT JOIN cards c ON c.order_id = o.id AND c.status = 'linked'
        WHERE o.id = ?`,
     )
     .bind(input.orderId)
-    .first<{ id: string; shipped_at: number | null; message_id: string; first_viewed_at: number | null; live_card_id: string | null; live_code: string | null }>();
+    .first<{ id: string; shipped_at: number | null; tracking_no: string | null; message_id: string; first_viewed_at: number | null; live_card_id: string | null; live_code: string | null }>();
   if (!order) return { ok: false, code: "unknown_order", error: MSG.unknown_order };
+  if (input.tracking && normalizeTracking(input.tracking) !== order.tracking_no) {
+    return { ok: false, code: "tracking_changed", error: MSG.tracking_changed };
+  }
 
   if (card.status === "linked") {
     if (card.order_id === order.id) return { ok: false, code: "same_card", error: MSG.same_card, cardCode: card.short_code };

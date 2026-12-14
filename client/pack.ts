@@ -180,7 +180,11 @@ function renderList() {
       st.append(up);
     }
     li.append(left, st);
-    li.addEventListener("click", () => selectOrder(o));
+    li.addEventListener("click", () => {
+      if (pending) return;
+      lastTracking = null; // 목록에서 고르면 송장 확인 없이 연결
+      selectOrder(o);
+    });
     ul.append(li);
   }
 }
@@ -291,7 +295,8 @@ async function link() {
     res = await fetch(`${API}/link`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderId: o.id, card: c, replace }),
+      // 송장을 찍어 고른 주문이면 그 송장도 보내, 그 사이 다른 기기가 송장을 바꿨으면 연결을 막습니다.
+      body: JSON.stringify({ orderId: o.id, card: c, replace, tracking: lastTracking }),
     });
     d = await res.json();
   } catch (e) {
@@ -326,6 +331,15 @@ async function link() {
   if (d.code === "already_linked") {
     show("replace", true);
     prompt("warn", "이미 카드가 연결된 주문이에요", `${who(o)} · ${d.error}`);
+    return;
+  }
+  if (d.code === "tracking_changed" || d.code === "unknown_order") {
+    // 주문 쪽이 바뀜: 고른 주문을 풀고 송장부터 다시 찍게 합니다.
+    order = null;
+    lastTracking = null;
+    show("cancel", false);
+    prompt("err", d.error ?? "송장을 다시 찍어 주세요", "이 카드는 아직 아무 주문에도 붙지 않았어요.");
+    void loadList();
     return;
   }
   // 카드 문제: 주문은 그대로 두고 다른 카드를 찍게 합니다.

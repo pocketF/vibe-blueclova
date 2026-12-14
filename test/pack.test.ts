@@ -223,9 +223,16 @@ describe("pack HTTP", () => {
     expect(dup.status).toBe(409);
     expect((await dup.json<any>()).code).toBe("in_use");
 
+    // 다른 기기가 그 사이 이 주문에 다른 송장을 붙였으면, 앞서 찍은 송장으로는 카드를 연결하지 않습니다.
+    expect((await post("/api/admin/pack/attach", { orderId: id, tracking: "45800146599" })).status).toBe(200);
+    const [stale] = await cards(1);
+    const staleLink = await post("/api/admin/pack/link", { orderId: id, card: stale!.url, tracking: "45800146512" });
+    expect(staleLink.status).toBe(409);
+    expect((await staleLink.json<any>()).code).toBe("tracking_changed");
+
     // 카드까지 연결된(출고된) 주문은 후보에서 빠지고, 송장을 바꿀 수 없습니다.
     const [c] = await cards(1);
-    expect((await post("/api/admin/pack/link", { orderId: id, card: c!.url })).status).toBe(200);
+    expect((await post("/api/admin/pack/link", { orderId: id, card: c!.url, tracking: "458-0014-6599" })).status).toBe(200);
     const again = await (await post("/api/admin/pack/lookup", { tracking: "999900001111" })).json<any>();
     expect((again.candidates ?? []).map((x: any) => x.id)).not.toContain(id);
     const late = await post("/api/admin/pack/attach", { orderId: id, tracking: "999900001111" });

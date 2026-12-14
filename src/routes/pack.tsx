@@ -97,7 +97,7 @@ function orderJson(o: PackRow) {
 }
 
 packApi.post("/link", async (c) => {
-  const body = await c.req.json<{ orderId?: unknown; card?: unknown; replace?: unknown }>().catch(() => ({}) as Record<string, unknown>);
+  const body = await c.req.json<{ orderId?: unknown; card?: unknown; replace?: unknown; tracking?: unknown }>().catch(() => ({}) as Record<string, unknown>);
   if (typeof body.orderId !== "string" || typeof body.card !== "string") return c.json({ ok: false, code: "bad_input", error: "잘못된 요청입니다." }, 400);
   const scope = scopeOf(c);
   if (scope.createdBy && !(await inScope(c.env.DB, body.orderId, body.card, scope.createdBy))) {
@@ -105,7 +105,7 @@ packApi.post("/link", async (c) => {
   }
   const r = await linkCard(
     c.env.DB,
-    { orderId: body.orderId, card: body.card, replace: body.replace === true },
+    { orderId: body.orderId, card: body.card, replace: body.replace === true, tracking: typeof body.tracking === "string" ? body.tracking : null },
     { staff: c.get("staff").email, cfg: loadConfig(c.env) },
   );
   return c.json(r, r.ok ? 200 : 409);
