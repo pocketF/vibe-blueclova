@@ -71,7 +71,41 @@ demoPages.post("/prefill", async (c) => {
 demoPages.get("/pack/:key", (c) => {
   const key = c.req.param("key");
   if (key !== "cafe24" && !KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
-  return c.html(<PackPage staff="시범" api={`/api/demo/pack/${key}`} backHref="/demo" backLabel="시범 주문" />);
+  return c.html(
+    <PackPage
+      staff="시범"
+      api={`/api/demo/pack/${key}`}
+      backHref="/demo"
+      backLabel="시범 주문"
+      manifest={`/demo/pack/${key}/app.webmanifest`}
+    />,
+  );
+});
+
+/** 회사폰 홈 화면에 추가하면 이 포장 화면이 앱처럼 바로 열리도록 하는 설명 파일 */
+demoPages.get("/pack/:key/app.webmanifest", (c) => {
+  const key = c.req.param("key");
+  if (key !== "cafe24" && !KEY_PATTERN.test(key)) return c.json({ error: "찾을 수 없습니다." }, 404);
+  c.header("Content-Type", "application/manifest+json; charset=utf-8");
+  c.header("Cache-Control", "no-store");
+  return c.body(
+    JSON.stringify({
+      name: "포장 스캔 (시험)",
+      short_name: "포장 스캔",
+      id: `/demo/pack/${key}`,
+      start_url: `/demo/pack/${key}`,
+      scope: `/demo/pack/${key}`,
+      display: "standalone",
+      orientation: "portrait",
+      background_color: "#ffffff",
+      theme_color: "#ffffff",
+      lang: "ko",
+      icons: [
+        { src: "/assets/pack-192.png", sizes: "192x192", type: "image/png" },
+        { src: "/assets/pack-512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
+      ],
+    }),
+  );
 });
 
 /** /api/demo/pack/<참가자 키>: 로그인 대신 그 참가자로 보고, 그 참가자의 시범 주문·카드만 다룹니다. */

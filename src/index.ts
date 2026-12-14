@@ -32,6 +32,11 @@ app.use("*", async (c, next) => {
 
 app.get("/api/health", (c) => c.json({ ok: true }));
 
+// 회사폰에서 외우기 쉬운 포장 화면 주소. 시험 사이트는 카페24 시범 주문 포장 화면, 실제 서비스는 관리 화면의 포장 스캔.
+app.get("/pack", (c) =>
+  c.redirect((c.env.DEMO_ORDERS ?? "").trim() === "on" ? "/demo/pack/cafe24" : "/admin/pack", 302),
+);
+
 const admin = new Hono<AppBindings>();
 admin.use("*", requireStaff, sameOriginWrites);
 admin.route("/pack", packApi);
